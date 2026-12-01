@@ -106,12 +106,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
   String _error = '';
 
   Timer? _discTimer;
+  int _discRequestId = 0;
   List<_LiveSearchStep> _discLiveSteps = [];
   int _discActiveStep = 0;
   int _discElapsedMs = 0;
   int _discStepStartMs = 0;
 
   Timer? _traceTimer;
+  int _traceRequestId = 0;
   List<_LiveSearchStep> _traceLiveSteps = [];
   int _traceActiveStep = 0;
   int _traceElapsedMs = 0;
@@ -275,6 +277,28 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     }
   }
 
+  void _cancelDiscover() {
+    if (!_discBusy) return;
+    _discRequestId++;
+    _stopDiscProgress();
+    setState(() {
+      _discBusy = false;
+      _error = '';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('대표 조직 탐색을 중단했습니다.')));
+  }
+
+  void _cancelTrace() {
+    if (!_traceBusy) return;
+    _traceRequestId++;
+    _stopTraceProgress();
+    setState(() {
+      _traceBusy = false;
+      _error = '';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('주소·연락처 추적을 중단했습니다.')));
+  }
+
   Future<void> _runDiscover() async {
     if (!widget.canWrite || _discBusy) return;
     final region = _regionCtrl.text.trim();
@@ -283,6 +307,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       setState(() => _error = '지역과 품목을 모두 입력해 주세요.');
       return;
     }
+    final reqId = ++_discRequestId;
     setState(() {
       _discBusy = true;
       _discResult = null;
@@ -298,17 +323,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _discForceRefresh,
       });
-      if (!mounted) return;
+      if (!mounted || reqId != _discRequestId) return;
       _clearLeaderMemos();
       setState(() {
         _discResult = res;
         _leaderFilter = '전체';
       });
     } catch (e) {
-      await _fail(e);
+      if (reqId == _discRequestId) await _fail(e);
     } finally {
-      _stopDiscProgress();
-      if (mounted) setState(() => _discBusy = false);
+      if (reqId == _discRequestId) {
+        _stopDiscProgress();
+        if (mounted) setState(() => _discBusy = false);
+      }
     }
   }
 
@@ -322,6 +349,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       return;
     }
     final targetLabel = [grp, farm, rep].where((s) => s.isNotEmpty).join(' · ');
+    final reqId = ++_traceRequestId;
     setState(() {
       _traceBusy = true;
       _traceResult = null;
@@ -341,7 +369,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _traceForceRefresh,
       });
-      if (!mounted) return;
+      if (!mounted || reqId != _traceRequestId) return;
       _clearTraceDrafts();
       final list = res['candidates'] as List? ?? [];
       for (final raw in list) {
@@ -349,10 +377,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       }
       setState(() => _traceResult = res);
     } catch (e) {
-      await _fail(e);
+      if (reqId == _traceRequestId) await _fail(e);
     } finally {
-      _stopTraceProgress();
-      if (mounted) setState(() => _traceBusy = false);
+      if (reqId == _traceRequestId) {
+        _stopTraceProgress();
+        if (mounted) setState(() => _traceBusy = false);
+      }
     }
   }
 
@@ -457,7 +487,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     );
   }
 
-  Widget _buildLiveProgressSection(List<_LiveSearchStep> steps, int activeStep, int totalElapsedMs) {
+  Widget _buildLiveProgressSection(
+    List<_LiveSearchStep> steps,
+    int activeStep,
+    int totalElapsedMs, {
+    VoidCallback? onCancel,
+  }) {
     if (steps.isEmpty) return const SizedBox.shrink();
     final visibleCount = (activeStep + 1).clamp(1, steps.length);
     return Card(
@@ -478,6 +513,20 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                   _formatDuration(totalElapsedMs),
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
                 ),
+                if (onCancel != null) ...[
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: onCancel,
+                    icon: const Icon(Icons.stop_circle_outlined, size: 15),
+                    label: const Text('중단', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 8),
@@ -702,11 +751,30 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                FilledButton.icon(
-                  key: const Key('ff-discover-btn'),
-                  onPressed: !widget.canWrite || _discBusy ? null : _runDiscover,
-                  icon: const Icon(Icons.search),
-                  label: Text(_discBusy ? '주산지 발굴 중…' : '대표 조직 발굴'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('ff-discover-btn'),
+                        onPressed: !widget.canWrite || _discBusy ? null : _runDiscover,
+                        icon: const Icon(Icons.search),
+                        label: Text(_discBusy ? '주산지 발굴 중…' : '대표 조직 발굴'),
+                      ),
+                    ),
+                    if (_discBusy) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        key: const Key('ff-discover-cancel-btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red.shade700,
+                          side: BorderSide(color: Colors.red.shade300),
+                        ),
+                        onPressed: _cancelDiscover,
+                        icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                        label: const Text('중단'),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -714,7 +782,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         ),
         if (_discBusy) ...[
           const SizedBox(height: 8),
-          _buildLiveProgressSection(_discLiveSteps, _discActiveStep, _discElapsedMs),
+          _buildLiveProgressSection(_discLiveSteps, _discActiveStep, _discElapsedMs, onCancel: _cancelDiscover),
         ],
         if (res != null) ...[
           const SizedBox(height: 8),
@@ -966,11 +1034,30 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                FilledButton.icon(
-                  key: const Key('ff-trace-btn'),
-                  onPressed: !widget.canWrite || _traceBusy ? null : _runTrace,
-                  icon: const Icon(Icons.location_searching),
-                  label: Text(_traceBusy ? '세부 주소 추적 중…' : '주소·연락처 추적'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('ff-trace-btn'),
+                        onPressed: !widget.canWrite || _traceBusy ? null : _runTrace,
+                        icon: const Icon(Icons.location_searching),
+                        label: Text(_traceBusy ? '세부 주소 추적 중…' : '주소·연락처 추적'),
+                      ),
+                    ),
+                    if (_traceBusy) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        key: const Key('ff-trace-cancel-btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red.shade700,
+                          side: BorderSide(color: Colors.red.shade300),
+                        ),
+                        onPressed: _cancelTrace,
+                        icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                        label: const Text('중단'),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -978,7 +1065,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         ),
         if (_traceBusy) ...[
           const SizedBox(height: 8),
-          _buildLiveProgressSection(_traceLiveSteps, _traceActiveStep, _traceElapsedMs),
+          _buildLiveProgressSection(_traceLiveSteps, _traceActiveStep, _traceElapsedMs, onCancel: _cancelTrace),
         ],
         if (res != null) ...[
           const SizedBox(height: 8),
