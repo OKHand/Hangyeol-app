@@ -20,7 +20,9 @@
   - `apps/flutter_shell/lib/src/serverless/app.dart`, `client.dart`: 하단 내비게이션에 `농가 찾기` 탭 및 `설정 > 관리자 설정 > 농가 찾기 API·시트 설정` 연결, `farmfinder.*` 요청 타임아웃(120초) 확장, `_SettingsPage` `Material` 래핑으로 최신 Flutter `ListTile` 검사 호환성 보완.
   - `apps/flutter_shell/lib/src/market/market_setup.dart`: `_sectionCard`를 `Material` 기반으로 통일해 `ListTile` 배경 검사 오류 방지.
   - `apps/flutter_shell/test/market_navigation_test.dart`, `apps/flutter_shell/test/farm_finder_test.dart`: 하단 6개 탭 검증 갱신 및 1→2단계 전달·수동 수정 등급 전환·재검증·시트 저장·`viewer` 차단·관리자 설정 진단 위젯 테스트 추가 (`dart analyze` 무결점 · Flutter 전체 `118/118` 통과).
-- 남은 작업: 사용자 요청 시 Android(고정 서명 키 유지)·Windows 정식 빌드 및 Google Drive / `updates.publish` 배포 진행.
+- 정식 릴리스 게시 및 `updates.publish` 등록 완료 (`418c694`, `tag: online-app-20261201-b85`):
+  - **Android 정식 버전 (`0.2.0 · 빌드 85`, `run 46546596597`)**: `Hangyeol-android-0.2.0-85.apk` (`56,756,326` bytes, SHA-256 `572a35a5b794ae688517f57d4376f896e8d050516de5b6aa87356b978069266d`) → https://drive.google.com/file/d/1r8gfUBX2kKdZ6UWGOZ-lqn1FSoBKbb2L/view
+  - **Windows 정식 버전 (`0.2.0 · 빌드 86`, `run 46546600621`)**: `Hangyeol-windows-0.2.0-86.zip` (`13,949,368` bytes, SHA-256 `a804271a1d054486675f9bac3ce5481671b1511c22e34ad6cdb4f254f781a3b6`) → https://drive.google.com/file/d/1q_Ne18GJ6LEg7qZ9j1cs5bGhCwDpWzar/view
 
 ## 2026-11-20 · Antigravity · ERP 6개 모드 칩 좌우 균등 정렬 및 상단 앱바 계정 줄·우측 액션 버튼 정렬
 
