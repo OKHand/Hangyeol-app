@@ -9,6 +9,14 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기 관리자 설정 Tavily API 키 입력·상태 배지·진단 추가
+
+- 요청: FarmFinder 설정 화면에서 Tavily 웹 검색 API 키를 직접 입력·저장·진단할 수 있도록 UI 추가.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `Tavily` 상태 배지, 비밀키 마스킹 입력란(`tavilyApiKey` / `clearTavily`) 및 `farmfinder.diagnose` `'tavily'` 키 진단 추가.
+  - `apps/flutter_shell/test/farm_finder_test.dart`: `Tavily` 배지, 키 저장(`tvly-...`), 진단 키 전송 위젯 테스트 추가(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+- 배포/빌드: 코드·테스트만 `main`에 반영(앱 패키징·업로드 미실행).
+
 ## 2026-12-01 · Antigravity · 농가 찾기 관리자 설정 DuckDuckGo · SearXNG 및 gemini-4-hydrogen 기본 모델 반영
 
 - 요청: FarmFinder 백엔드에 추가된 DuckDuckGo·SearXNG 검색과 `gemini-4-hydrogen` 기본 모델·브이월드 주소 키 안내를 관리자 설정 UI에 반영.

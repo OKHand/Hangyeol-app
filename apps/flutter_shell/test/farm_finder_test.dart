@@ -232,21 +232,28 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Gemini 연결됨'), findsOneWidget);
+    expect(find.text('Tavily 미설정'), findsOneWidget);
     expect(find.text('DuckDuckGo 연결됨'), findsOneWidget);
     expect(find.text('SearXNG 미설정'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextField, 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)'), 'https://searx.example.org');
+    final tavilyField = find.widgetWithText(TextField, 'Tavily 웹 검색 API 키 (선택)');
+    await tester.scrollUntilVisible(tavilyField, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(tavilyField, 'tvly-test-key-1234');
+    final searxField = find.widgetWithText(TextField, 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)');
+    await tester.scrollUntilVisible(searxField, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(searxField, 'https://searx.example.org');
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-save')), 300, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byKey(const Key('ff-settings-save')));
     await tester.pumpAndSettle();
     final cfgCall = client.calls.lastWhere((c) => c.action == 'farmfinder.configure');
+    expect(cfgCall.params?['tavilyApiKey'], 'tvly-test-key-1234');
     expect(cfgCall.params?['searxngUrl'], 'https://searx.example.org');
 
     await tester.scrollUntilVisible(find.byKey(const Key('ff-settings-diagnose')), 300, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byKey(const Key('ff-settings-diagnose')));
     await tester.pumpAndSettle();
     final diagCall = client.calls.lastWhere((c) => c.action == 'farmfinder.diagnose');
-    expect((diagCall.params?['keys'] as List), containsAll(['duckduckgo', 'searxng']));
+    expect((diagCall.params?['keys'] as List), containsAll(['tavily', 'duckduckgo', 'searxng']));
     await tester.scrollUntilVisible(find.text('Gemini API · 정상'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('Gemini API · 정상'), findsOneWidget);
   });

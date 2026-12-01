@@ -27,6 +27,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _naverIdCtrl = TextEditingController();
   final _naverSecretCtrl = TextEditingController();
   final _serperCtrl = TextEditingController();
+  final _tavilyCtrl = TextEditingController();
   final _gapCtrl = TextEditingController();
   final _jusoCtrl = TextEditingController();
 
@@ -37,6 +38,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _clearGemini = false;
   bool _clearNaver = false;
   bool _clearSerper = false;
+  bool _clearTavily = false;
   bool _clearGap = false;
   bool _clearJuso = false;
   bool _clearWebhook = false;
@@ -60,6 +62,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _naverIdCtrl.dispose();
     _naverSecretCtrl.dispose();
     _serperCtrl.dispose();
+    _tavilyCtrl.dispose();
     _gapCtrl.dispose();
     _jusoCtrl.dispose();
     super.dispose();
@@ -122,6 +125,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
           if (_naverSecretCtrl.text.trim().isNotEmpty) 'naverClientSecret': _naverSecretCtrl.text.trim(),
         },
         if (_clearSerper) 'clearSerper': true else if (_serperCtrl.text.trim().isNotEmpty) 'serperApiKey': _serperCtrl.text.trim(),
+        if (_clearTavily) 'clearTavily': true else if (_tavilyCtrl.text.trim().isNotEmpty) 'tavilyApiKey': _tavilyCtrl.text.trim(),
         if (_clearGap) 'clearGap': true else if (_gapCtrl.text.trim().isNotEmpty) 'dataGoKrApiKey': _gapCtrl.text.trim(),
         if (_clearJuso) 'clearJuso': true else if (_jusoCtrl.text.trim().isNotEmpty) 'jusoApiKey': _jusoCtrl.text.trim(),
       };
@@ -132,11 +136,13 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _naverIdCtrl.clear();
       _naverSecretCtrl.clear();
       _serperCtrl.clear();
+      _tavilyCtrl.clear();
       _gapCtrl.clear();
       _jusoCtrl.clear();
       _clearGemini = false;
       _clearNaver = false;
       _clearSerper = false;
+      _clearTavily = false;
       _clearGap = false;
       _clearJuso = false;
       _clearWebhook = false;
@@ -160,7 +166,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
+        'keys': ['gemini', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -282,7 +288,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   runSpacing: 6,
                   children: [
                     _statusBadge('Gemini', envStatus['gemini'] == true),
-                    _statusBadge('DuckDuckGo', envStatus['duckduckgo'] ?? true),
+                    _statusBadge('Tavily', envStatus['tavily'] == true),
+                    _statusBadge('DuckDuckGo', (envStatus['duckduckgo'] as bool?) ?? true),
                     _statusBadge('SearXNG', envStatus['searxng'] == true),
                     _statusBadge('네이버', envStatus['naver'] == true),
                     _statusBadge('Serper', envStatus['serper'] == true),
@@ -361,6 +368,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   configured: envStatus['naver'] == true,
                   clearFlag: _clearNaver,
                   onClearChanged: (v) => _clearNaver = v,
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _tavilyCtrl,
+                  label: 'Tavily 웹 검색 API 키 (선택)',
+                  configured: envStatus['tavily'] == true,
+                  clearFlag: _clearTavily,
+                  onClearChanged: (v) => _clearTavily = v,
+                  hint: 'tvly-...',
                 ),
                 const SizedBox(height: 10),
                 _secretField(
