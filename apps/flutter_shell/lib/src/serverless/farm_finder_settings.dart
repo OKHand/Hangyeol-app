@@ -22,6 +22,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _sheetIdCtrl = TextEditingController();
   final _sheetTabCtrl = TextEditingController();
   final _webhookCtrl = TextEditingController();
+  final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
   final _naverIdCtrl = TextEditingController();
   final _naverSecretCtrl = TextEditingController();
@@ -39,6 +40,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _clearGap = false;
   bool _clearJuso = false;
   bool _clearWebhook = false;
+  bool _clearSearxng = false;
   String _error = '';
 
   @override
@@ -53,6 +55,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _sheetIdCtrl.dispose();
     _sheetTabCtrl.dispose();
     _webhookCtrl.dispose();
+    _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
     _naverIdCtrl.dispose();
     _naverSecretCtrl.dispose();
@@ -91,9 +94,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   void _applyConfig(Map<String, dynamic> cfg) {
     setState(() {
       _config = cfg;
-      _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-2.5-flash';
+      _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
       _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
       _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
+      _searxngUrlCtrl.text = (cfg['searxngUrl'] as String?) ?? '';
     });
   }
 
@@ -108,6 +112,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         'geminiModel': _modelCtrl.text.trim(),
         'googleSheetId': _sheetIdCtrl.text.trim(),
         'googleSheetTab': _sheetTabCtrl.text.trim(),
+        if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
         if (_clearNaver)
@@ -135,6 +140,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _clearGap = false;
       _clearJuso = false;
       _clearWebhook = false;
+      _clearSearxng = false;
       _applyConfig(next);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('농가 찾기 설정을 저장했습니다.')),
@@ -154,7 +160,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'naver', 'serper', 'gap', 'juso', 'sheets'],
+        'keys': ['gemini', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -276,6 +282,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   runSpacing: 6,
                   children: [
                     _statusBadge('Gemini', envStatus['gemini'] == true),
+                    _statusBadge('DuckDuckGo', envStatus['duckduckgo'] ?? true),
+                    _statusBadge('SearXNG', envStatus['searxng'] == true),
                     _statusBadge('네이버', envStatus['naver'] == true),
                     _statusBadge('Serper', envStatus['serper'] == true),
                     _statusBadge('GAP', envStatus['gap'] == true),
@@ -297,7 +305,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const Divider(height: 24),
                 const Text('기본 · 시트 설정', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                TextField(controller: _modelCtrl, decoration: const InputDecoration(labelText: 'Gemini 모델 (예: gemini-2.5-flash)')),
+                TextField(controller: _modelCtrl, decoration: const InputDecoration(labelText: 'Gemini 모델 (예: gemini-4-hydrogen)')),
                 const SizedBox(height: 10),
                 TextField(controller: _sheetIdCtrl, decoration: const InputDecoration(labelText: '구글 시트 ID')),
                 const SizedBox(height: 10),
@@ -324,7 +332,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const SizedBox(height: 10),
                 _secretField(
                   controller: _jusoCtrl,
-                  label: '행안부 도로명주소 API 키 (JUSO_API_KEY)',
+                  label: '행안부 도로명주소 / 브이월드 API 키 (JUSO_API_KEY)',
                   configured: envStatus['juso'] == true,
                   clearFlag: _clearJuso,
                   onClearChanged: (v) => _clearJuso = v,
@@ -362,6 +370,24 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   clearFlag: _clearSerper,
                   onClearChanged: (v) => _clearSerper = v,
                 ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _searxngUrlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)',
+                    hintText: 'https://search.lumy.live',
+                  ),
+                ),
+                if (envStatus['searxng'] == true)
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: _clearSearxng,
+                        onChanged: _busy ? null : (v) => setState(() => _clearSearxng = v ?? false),
+                      ),
+                      const Text('저장된 SearXNG 주소 삭제', style: TextStyle(fontSize: 12, color: kHangyeolMuted)),
+                    ],
+                  ),
                 const SizedBox(height: 16),
                 Row(
                   children: [

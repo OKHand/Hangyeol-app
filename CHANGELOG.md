@@ -9,6 +9,17 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기 관리자 설정 DuckDuckGo · SearXNG 및 gemini-4-hydrogen 기본 모델 반영
+
+- 요청: FarmFinder 백엔드에 추가된 DuckDuckGo·SearXNG 검색과 `gemini-4-hydrogen` 기본 모델·브이월드 주소 키 안내를 관리자 설정 UI에 반영.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`:
+    - 상태 배지에 `DuckDuckGo`·`SearXNG` 추가 및 진단 호출(`farmfinder.diagnose`) 키에 `'duckduckgo'`, `'searxng'` 포함.
+    - `SearXNG 인스턴스 URL (선택)` 입력 및 저장본 삭제(`clearSearxng`) 지원 추가.
+    - 기본 Gemini 모델 안내·폴백을 `gemini-4-hydrogen`으로 갱신하고 도로명주소 라벨에 브이월드 API 키 병기.
+  - `apps/flutter_shell/test/farm_finder_test.dart`: `DuckDuckGo`/`SearXNG` 배지, `searxngUrl` 저장, 진단 키 전송 위젯 테스트 추가(`flutter test test/farm_finder_test.dart` 3/3 통과).
+- 배포/빌드: 코드·테스트만 `main`에 반영(앱 패키징·업로드 미실행).
+
 ## 2026-12-01 · Antigravity · 농가 찾기(FarmFinder 1·2단계) 서버리스 탭 및 관리자 API·시트 설정 이식
 
 - 요청: 웹·API 플랫폼(`OKHand/Hangyeol`)에 구현된 FarmFinder 1·2단계 기능을 한결씨드 온라인 앱(Flutter + Apps Script 서버리스)에 이식.
