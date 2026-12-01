@@ -19,6 +19,7 @@ class FarmFinderSettingsPage extends StatefulWidget {
 
 class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _modelCtrl = TextEditingController();
+  final _groqModelCtrl = TextEditingController();
   final _sheetIdCtrl = TextEditingController();
   final _sheetTabCtrl = TextEditingController();
   final _discoverKeywordsCtrl = TextEditingController();
@@ -28,6 +29,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _webhookCtrl = TextEditingController();
   final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
+  final _groqCtrl = TextEditingController();
   final _naverIdCtrl = TextEditingController();
   final _naverSecretCtrl = TextEditingController();
   final _serperCtrl = TextEditingController();
@@ -40,6 +42,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   bool _busy = false;
   bool _diagnosing = false;
   bool _clearGemini = false;
+  bool _clearGroq = false;
   bool _clearNaver = false;
   bool _clearSerper = false;
   bool _clearTavily = false;
@@ -58,6 +61,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   @override
   void dispose() {
     _modelCtrl.dispose();
+    _groqModelCtrl.dispose();
     _sheetIdCtrl.dispose();
     _sheetTabCtrl.dispose();
     _discoverKeywordsCtrl.dispose();
@@ -67,6 +71,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _webhookCtrl.dispose();
     _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
+    _groqCtrl.dispose();
     _naverIdCtrl.dispose();
     _naverSecretCtrl.dispose();
     _serperCtrl.dispose();
@@ -106,6 +111,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     setState(() {
       _config = cfg;
       _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
+      _groqModelCtrl.text = (cfg['groqModel'] as String?) ?? 'llama-3.3-70b-versatile';
       _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
       _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
       _discoverKeywordsCtrl.text = (cfg['discoverKeywords'] as String?) ?? '작목반 대표 농가';
@@ -125,6 +131,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     try {
       final params = <String, dynamic>{
         'geminiModel': _modelCtrl.text.trim(),
+        'groqModel': _groqModelCtrl.text.trim(),
         'googleSheetId': _sheetIdCtrl.text.trim(),
         'googleSheetTab': _sheetTabCtrl.text.trim(),
         'discoverKeywords': _discoverKeywordsCtrl.text.trim(),
@@ -134,6 +141,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
+        if (_clearGroq) 'clearGroq': true else if (_groqCtrl.text.trim().isNotEmpty) 'groqApiKey': _groqCtrl.text.trim(),
         if (_clearNaver)
           'clearNaver': true
         else ...{
@@ -149,6 +157,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       if (!mounted) return;
       _webhookCtrl.clear();
       _geminiCtrl.clear();
+      _groqCtrl.clear();
       _naverIdCtrl.clear();
       _naverSecretCtrl.clear();
       _serperCtrl.clear();
@@ -156,6 +165,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _gapCtrl.clear();
       _jusoCtrl.clear();
       _clearGemini = false;
+      _clearGroq = false;
       _clearNaver = false;
       _clearSerper = false;
       _clearTavily = false;
@@ -182,7 +192,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     });
     try {
       final res = await widget.client.call('farmfinder.diagnose', params: {
-        'keys': ['gemini', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
+        'keys': ['gemini', 'groq', 'tavily', 'duckduckgo', 'searxng', 'naver', 'serper', 'gap', 'juso', 'sheets'],
       });
       if (!mounted) return;
       setState(() {
@@ -304,6 +314,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   runSpacing: 6,
                   children: [
                     _statusBadge('Gemini', envStatus['gemini'] == true),
+                    _statusBadge('Groq 보조', envStatus['groq'] == true),
                     _statusBadge('Tavily', envStatus['tavily'] == true),
                     _statusBadge('DuckDuckGo', (envStatus['duckduckgo'] as bool?) ?? true),
                     _statusBadge('SearXNG', envStatus['searxng'] == true),
@@ -329,6 +340,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const Text('기본 · 시트 설정', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 TextField(controller: _modelCtrl, decoration: const InputDecoration(labelText: 'Gemini 모델 (예: gemini-4-hydrogen)')),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-groq-model'),
+                  controller: _groqModelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Groq 보조 모델 (예: llama-3.3-70b-versatile)',
+                    hintText: 'llama-3.3-70b-versatile',
+                  ),
+                ),
                 const SizedBox(height: 10),
                 TextField(controller: _sheetIdCtrl, decoration: const InputDecoration(labelText: '구글 시트 ID')),
                 const SizedBox(height: 10),
@@ -389,6 +409,15 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   configured: envStatus['gemini'] == true,
                   clearFlag: _clearGemini,
                   onClearChanged: (v) => _clearGemini = v,
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _groqCtrl,
+                  label: 'Groq API 키 (Gemini 한도 초과 시 보조 · 선택)',
+                  configured: envStatus['groq'] == true,
+                  clearFlag: _clearGroq,
+                  onClearChanged: (v) => _clearGroq = v,
+                  hint: 'gsk_...',
                 ),
                 const SizedBox(height: 10),
                 _secretField(

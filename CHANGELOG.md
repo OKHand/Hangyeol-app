@@ -9,6 +9,13 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기 설정에 Groq 보조 API 키 · 모델명 입력 및 진단 추가
+
+- 요청: Gemini 한도 초과 시 보조로 사용할 Groq API 키와 모델명을 설정 화면에서 입력·진단할 수 있도록 추가.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `Groq 보조` 상태 배지, `Groq 보조 모델` 입력(`llama-3.3-70b-versatile` 기본값), `Groq API 키` 입력/삭제 및 진단 키(`groq`) 추가.
+  - `apps/flutter_shell/test/farm_finder_test.dart`: Groq 모델·키 저장 및 진단 요청 검증 추가(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+
 ## 2026-12-01 · Antigravity · 농가 찾기 검색 중단(취소) 버튼 추가 및 소요 시간 1초 단위 표기 개선
 
 - 요청: 검색 도중 중단(취소)할 수 있는 버튼 추가 및 소요 시간 1초 미만 `0.x초` · 1초 이상 1초 단위 표기 후 배포.
