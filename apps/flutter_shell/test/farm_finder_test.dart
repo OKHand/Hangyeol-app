@@ -152,17 +152,27 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    expect(find.text('농가 찾기'), findsOneWidget);
+    expect(find.text('농가 찾기 (FarmFinder)'), findsNothing);
+    expect(find.text('4회'), findsOneWidget);
+    expect(find.text('6회'), findsOneWidget);
+    expect(find.text('8회'), findsOneWidget);
+
     await tester.enterText(find.byKey(const Key('ff-region')), '경북 의성');
     await tester.enterText(find.byKey(const Key('ff-crop')), '사과');
+    await tester.tap(find.text('6회'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ff-discover-btn')));
     await tester.pumpAndSettle();
 
+    final discCall = client.calls.lastWhere((c) => c.action == 'farmfinder.discover');
+    expect(discCall.params?['searchCount'], 6);
     expect(find.textContaining('봉양사과작목반'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('ff-transfer-0')));
     await tester.tap(find.byKey(const Key('ff-transfer-0')));
     await tester.pumpAndSettle();
 
-    // Prefilled Stage 2 form uses eco mode by default
+    // Prefilled Stage 2 form uses 4 searches (eco) by default
     expect(find.byKey(const Key('ff-trace-btn')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
     await tester.tap(find.byKey(const Key('ff-trace-btn')));
@@ -170,6 +180,7 @@ void main() {
 
     final traceCall = client.calls.lastWhere((c) => c.action == 'farmfinder.trace');
     expect(traceCall.params?['cropGroupName'], '봉양사과작목반');
+    expect(traceCall.params?['searchCount'], 4);
     expect(traceCall.params?['mode'], 'eco');
     expect(find.text('확정 · 90점'), findsOneWidget);
 
@@ -236,6 +247,10 @@ void main() {
     expect(find.text('DuckDuckGo 연결됨'), findsOneWidget);
     expect(find.text('SearXNG 미설정'), findsOneWidget);
 
+    final discKwField = find.byKey(const Key('ff-setting-discover-keywords'));
+    await tester.scrollUntilVisible(discKwField, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(discKwField, '선도농가 연구회');
+
     final tavilyField = find.widgetWithText(TextField, 'Tavily 웹 검색 API 키 (우선 사용 · 선택)');
     await tester.scrollUntilVisible(tavilyField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(tavilyField, 'tvly-test-key-1234');
@@ -246,6 +261,7 @@ void main() {
     await tester.tap(find.byKey(const Key('ff-settings-save')));
     await tester.pumpAndSettle();
     final cfgCall = client.calls.lastWhere((c) => c.action == 'farmfinder.configure');
+    expect(cfgCall.params?['discoverKeywords'], '선도농가 연구회');
     expect(cfgCall.params?['tavilyApiKey'], 'tvly-test-key-1234');
     expect(cfgCall.params?['searxngUrl'], 'https://searx.example.org');
 

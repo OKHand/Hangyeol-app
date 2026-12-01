@@ -1,8 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'farm_finder_settings.dart';
+
+class _LiveSearchStep {
+  _LiveSearchStep({required this.title, required this.detail});
+  final String title;
+  final String detail;
+  int durationMs = 0;
+  bool expanded = false;
+}
 
 class FarmFinderPage extends StatefulWidget {
   const FarmFinderPage({
@@ -69,7 +78,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
   final _regionCtrl = TextEditingController();
   final _cropCtrl = TextEditingController();
   final _hintCtrl = TextEditingController();
-  String _discMode = 'eco';
+  int _discSearchCount = 4;
   bool _discForceRefresh = false;
   bool _discBusy = false;
   Map<String, dynamic>? _discResult;
@@ -86,7 +95,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
   final _traceCropCtrl = TextEditingController();
   final _traceCluesCtrl = TextEditingController();
   final _traceUrlCtrl = TextEditingController();
-  String _traceMode = 'eco';
+  int _traceSearchCount = 4;
   bool _traceForceRefresh = false;
   bool _traceBusy = false;
   Map<String, dynamic>? _traceResult;
@@ -96,6 +105,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
   Map<String, dynamic>? _config;
   String _error = '';
 
+  Timer? _discTimer;
+  List<_LiveSearchStep> _discLiveSteps = [];
+  int _discActiveStep = 0;
+  int _discElapsedMs = 0;
+  int _discStepStartMs = 0;
+
+  Timer? _traceTimer;
+  List<_LiveSearchStep> _traceLiveSteps = [];
+  int _traceActiveStep = 0;
+  int _traceElapsedMs = 0;
+  int _traceStepStartMs = 0;
+
   @override
   void initState() {
     super.initState();
@@ -104,6 +125,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
 
   @override
   void dispose() {
+    _discTimer?.cancel();
+    _traceTimer?.cancel();
     _regionCtrl.dispose();
     _cropCtrl.dispose();
     _hintCtrl.dispose();
@@ -121,6 +144,85 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       d.dispose();
     }
     super.dispose();
+  }
+
+  String _formatDuration(int ms) {
+    if (ms < 100) return '0.1초';
+    return '${(ms / 1000).toStringAsFixed(1)}초';
+  }
+
+  void _startDiscProgress(String region, String crop) {
+    _discTimer?.cancel();
+    const thresholds = [0, 700, 2800, 4800];
+    final steps = [
+      _LiveSearchStep(title: '검색 조건 · 키워드 준비', detail: '$region · $crop · 최대 $_discSearchCount회 검색'),
+      _LiveSearchStep(title: '웹 · 뉴스 검색', detail: 'Google 뉴스 RSS · Tavily · DuckDuckGo 등 최대 $_discSearchCount회 탐색 중'),
+      _LiveSearchStep(title: 'GAP 공식 인증 대조', detail: '국립농산물품질관리원 GAP 인증 조직·품목 조회 중'),
+      _LiveSearchStep(title: 'AI 분석 · 대표 조직 정리', detail: '수집된 근거를 중복 없이 대표 조직·농가로 정리 중'),
+    ];
+    steps[0].expanded = true;
+    _discLiveSteps = steps;
+    _discActiveStep = 0;
+    _discElapsedMs = 0;
+    _discStepStartMs = 0;
+    _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted || !_discBusy) return;
+      setState(() {
+        _discElapsedMs += 100;
+        var nextActive = _discActiveStep;
+        while (nextActive + 1 < thresholds.length && _discElapsedMs >= thresholds[nextActive + 1]) {
+          _discLiveSteps[nextActive].durationMs = _discElapsedMs - _discStepStartMs;
+          _discLiveSteps[nextActive].expanded = false;
+          nextActive++;
+          _discStepStartMs = _discElapsedMs;
+          _discLiveSteps[nextActive].expanded = true;
+        }
+        _discActiveStep = nextActive;
+        _discLiveSteps[_discActiveStep].durationMs = _discElapsedMs - _discStepStartMs;
+      });
+    });
+  }
+
+  void _stopDiscProgress() {
+    _discTimer?.cancel();
+    _discTimer = null;
+  }
+
+  void _startTraceProgress(String target) {
+    _traceTimer?.cancel();
+    const thresholds = [0, 800, 2600, 4800];
+    final steps = [
+      _LiveSearchStep(title: '추적 대상 · GAP 공식 대조', detail: '$target · 최대 $_traceSearchCount회 검색'),
+      _LiveSearchStep(title: '웹 · 뉴스 · 네이버 추적', detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중'),
+      _LiveSearchStep(title: '웹페이지 본문 추출 · 주소 검증', detail: '수집 URL 본문 분석 및 도로명/지번 주소 검증 중'),
+      _LiveSearchStep(title: 'AI 교차 검증 · 후보 정리', detail: '확정·추정 신뢰도 판정 및 최종 후보 생성 중'),
+    ];
+    steps[0].expanded = true;
+    _traceLiveSteps = steps;
+    _traceActiveStep = 0;
+    _traceElapsedMs = 0;
+    _traceStepStartMs = 0;
+    _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted || !_traceBusy) return;
+      setState(() {
+        _traceElapsedMs += 100;
+        var nextActive = _traceActiveStep;
+        while (nextActive + 1 < thresholds.length && _traceElapsedMs >= thresholds[nextActive + 1]) {
+          _traceLiveSteps[nextActive].durationMs = _traceElapsedMs - _traceStepStartMs;
+          _traceLiveSteps[nextActive].expanded = false;
+          nextActive++;
+          _traceStepStartMs = _traceElapsedMs;
+          _traceLiveSteps[nextActive].expanded = true;
+        }
+        _traceActiveStep = nextActive;
+        _traceLiveSteps[_traceActiveStep].durationMs = _traceElapsedMs - _traceStepStartMs;
+      });
+    });
+  }
+
+  void _stopTraceProgress() {
+    _traceTimer?.cancel();
+    _traceTimer = null;
   }
 
   void _clearLeaderMemos() {
@@ -168,14 +270,17 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     }
     setState(() {
       _discBusy = true;
+      _discResult = null;
       _error = '';
+      _startDiscProgress(region, crop);
     });
     try {
       final res = await widget.client.call('farmfinder.discover', params: {
         'region': region,
         'cropItem': crop,
         'focusHint': _hintCtrl.text.trim(),
-        'mode': _discMode,
+        'searchCount': _discSearchCount,
+        'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _discForceRefresh,
       });
       if (!mounted) return;
@@ -187,6 +292,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     } catch (e) {
       await _fail(e);
     } finally {
+      _stopDiscProgress();
       if (mounted) setState(() => _discBusy = false);
     }
   }
@@ -200,9 +306,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       setState(() => _error = '작목반명, 농가명, 대표자 중 하나 이상 입력해 주세요.');
       return;
     }
+    final targetLabel = [grp, farm, rep].where((s) => s.isNotEmpty).join(' · ');
     setState(() {
       _traceBusy = true;
+      _traceResult = null;
       _error = '';
+      _startTraceProgress(targetLabel);
     });
     try {
       final res = await widget.client.call('farmfinder.trace', params: {
@@ -213,7 +322,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         'cropItem': _traceCropCtrl.text.trim(),
         'extraClues': _traceCluesCtrl.text.trim(),
         'sourceUrl': _traceUrlCtrl.text.trim(),
-        'mode': _traceMode,
+        'searchCount': _traceSearchCount,
+        'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
         'forceRefresh': _traceForceRefresh,
       });
       if (!mounted) return;
@@ -226,6 +336,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     } catch (e) {
       await _fail(e);
     } finally {
+      _stopTraceProgress();
       if (mounted) setState(() => _traceBusy = false);
     }
   }
@@ -311,7 +422,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
           .where((v) => v != null && v.toString().trim().isNotEmpty)
           .join(' / ');
       _traceUrlCtrl.text = (leader['sourceUrl'] as String?) ?? '';
-      _traceMode = 'eco'; // 1->2단계 전달 시 절약 모드 기본 적용
+      _traceSearchCount = 4; // 1->2단계 전달 시 기본 4회 검색 적용
       _stage = 1;
       _error = '';
     });
@@ -331,25 +442,173 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     );
   }
 
-  Widget _buildTraceStepsSection(List<dynamic> steps) {
+  Widget _buildLiveProgressSection(List<_LiveSearchStep> steps, int activeStep, int totalElapsedMs) {
     if (steps.isEmpty) return const SizedBox.shrink();
+    final visibleCount = (activeStep + 1).clamp(1, steps.length);
     return Card(
+      key: const Key('ff-live-progress'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('탐색 진행 중…', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                ),
+                Text(
+                  _formatDuration(totalElapsedMs),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolPrimary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < visibleCount; i++)
+              Builder(builder: (context) {
+                final step = steps[i];
+                final isDone = i < activeStep;
+                final isExpanded = step.expanded;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => step.expanded = !step.expanded),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            if (isDone)
+                              const Icon(Icons.check_circle, size: 16, color: kHangyeolPrimary)
+                            else
+                              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${i + 1}. ${step.title}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: isDone ? FontWeight.w500 : FontWeight.w700,
+                                  color: isDone ? Colors.black87 : kHangyeolInk,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _formatDuration(step.durationMs),
+                              style: const TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              isExpanded ? Icons.expand_less : Icons.expand_more,
+                              size: 16,
+                              color: Colors.black45,
+                            ),
+                          ],
+                        ),
+                        if (isExpanded) ...[
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 24, right: 8, bottom: 2),
+                            child: Text(
+                              step.detail,
+                              style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTraceStepsSection(List<dynamic> steps, {int? totalDurationMs}) {
+    if (steps.isEmpty) return const SizedBox.shrink();
+    var sumMs = 0;
+    for (final raw in steps) {
+      final m = raw is Map ? raw : const {};
+      final d = m['durationMs'];
+      if (d is num) sumMs += d.toInt();
+    }
+    final totalMs = (totalDurationMs != null && totalDurationMs > 0) ? totalDurationMs : sumMs;
+    final totalText = totalMs > 0 ? ' · ${_formatDuration(totalMs)}' : '';
+    return Card(
+      key: const Key('ff-trace-steps-card'),
       child: ExpansionTile(
+        initiallyExpanded: false,
         tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-        title: Text('탐색 · 검증 과정 (${steps.length}단계)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        leading: const Icon(Icons.check_circle, size: 18, color: kHangyeolPrimary),
+        title: Text(
+          '탐색 · 검증 과정 완료 (${steps.length}단계$totalText)',
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
         children: [
           for (final raw in steps)
             Builder(builder: (context) {
               final s = Map<String, dynamic>.from(raw as Map);
-              return ListTile(
+              final dMs = s['durationMs'] is num ? (s['durationMs'] as num).toInt() : null;
+              final querySummary = '${s['querySummary'] ?? ''}'.trim();
+              final findingsSummary = '${s['findingsSummary'] ?? ''}'.trim();
+              final urls = (s['urls'] as List? ?? []).map((u) => '$u').where((u) => u.isNotEmpty).toList();
+              return ExpansionTile(
                 dense: true,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                childrenPadding: const EdgeInsets.fromLTRB(44, 0, 14, 8),
                 leading: CircleAvatar(
-                  radius: 12,
+                  radius: 11,
                   backgroundColor: kHangyeolTint,
-                  child: Text('${s['stepNo'] ?? ''}', style: const TextStyle(fontSize: 11, color: kHangyeolPrimary, fontWeight: FontWeight.bold)),
+                  child: Text('${s['stepNo'] ?? ''}', style: const TextStyle(fontSize: 10.5, color: kHangyeolPrimary, fontWeight: FontWeight.bold)),
                 ),
-                title: Text('${s['toolLabel'] ?? s['toolName'] ?? ''} · ${s['querySummary'] ?? ''}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                subtitle: Text('${s['findingsSummary'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                title: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${s['toolLabel'] ?? s['toolName'] ?? ''}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (dMs != null)
+                      Text(
+                        _formatDuration(dMs),
+                        style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600),
+                      ),
+                  ],
+                ),
+                subtitle: findingsSummary.isNotEmpty
+                    ? Text(findingsSummary, style: const TextStyle(fontSize: 11, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis)
+                    : null,
+                children: [
+                  if (querySummary.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('질의: $querySummary', style: const TextStyle(fontSize: 11, color: Colors.black87)),
+                    ),
+                  if (findingsSummary.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text('결과: $findingsSummary', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                      ),
+                    ),
+                  for (final u in urls.take(3))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 24), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        onPressed: () => _openExternalUrl(u),
+                        child: Text(u, style: const TextStyle(fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                ],
               );
             }),
         ],
@@ -413,16 +672,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    hangyeolChoicePill(
-                      label: '절약(eco)',
-                      selected: _discMode == 'eco',
-                      onSelected: (_) => setState(() => _discMode = 'eco'),
-                    ),
-                    hangyeolChoicePill(
-                      label: '심층(deep)',
-                      selected: _discMode == 'deep',
-                      onSelected: (_) => setState(() => _discMode = 'deep'),
-                    ),
+                    const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    for (final cnt in const [4, 6, 8])
+                      hangyeolChoicePill(
+                        label: '$cnt회',
+                        selected: _discSearchCount == cnt,
+                        onSelected: (_) => setState(() => _discSearchCount = cnt),
+                      ),
                     FilterChip(
                       label: const Text('새로 조회'),
                       selected: _discForceRefresh,
@@ -441,8 +697,16 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
             ),
           ),
         ),
+        if (_discBusy) ...[
+          const SizedBox(height: 8),
+          _buildLiveProgressSection(_discLiveSteps, _discActiveStep, _discElapsedMs),
+        ],
         if (res != null) ...[
           const SizedBox(height: 8),
+          _buildTraceStepsSection(
+            res['traceSteps'] as List? ?? [],
+            totalDurationMs: usage['totalDurationMs'] is num ? (usage['totalDurationMs'] as num).toInt() : null,
+          ),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),
@@ -588,7 +852,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                 ),
               );
             }),
-          _buildTraceStepsSection(res['traceSteps'] as List? ?? []),
         ],
       ],
     );
@@ -673,16 +936,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    hangyeolChoicePill(
-                      label: '절약(eco)',
-                      selected: _traceMode == 'eco',
-                      onSelected: (_) => setState(() => _traceMode = 'eco'),
-                    ),
-                    hangyeolChoicePill(
-                      label: '심층(deep)',
-                      selected: _traceMode == 'deep',
-                      onSelected: (_) => setState(() => _traceMode = 'deep'),
-                    ),
+                    const Text('검색 횟수:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    for (final cnt in const [4, 6, 8])
+                      hangyeolChoicePill(
+                        label: '$cnt회',
+                        selected: _traceSearchCount == cnt,
+                        onSelected: (_) => setState(() => _traceSearchCount = cnt),
+                      ),
                     FilterChip(
                       label: const Text('새로 추적'),
                       selected: _traceForceRefresh,
@@ -701,8 +961,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
             ),
           ),
         ),
+        if (_traceBusy) ...[
+          const SizedBox(height: 8),
+          _buildLiveProgressSection(_traceLiveSteps, _traceActiveStep, _traceElapsedMs),
+        ],
         if (res != null) ...[
           const SizedBox(height: 8),
+          _buildTraceStepsSection(
+            res['traceSteps'] as List? ?? [],
+            totalDurationMs: (res['usageSummary'] as Map?)?['totalDurationMs'] is num
+                ? ((res['usageSummary'] as Map)['totalDurationMs'] as num).toInt()
+                : null,
+          ),
           if ((res['notice'] as String? ?? '').isNotEmpty)
             Card(
               color: const Color(0xfffff8e1),
@@ -863,7 +1133,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                 ),
               );
             }),
-          _buildTraceStepsSection(res['traceSteps'] as List? ?? []),
         ],
       ],
     );
@@ -884,7 +1153,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
               Row(
                 children: [
                   const Expanded(
-                    child: Text('농가 찾기 (FarmFinder)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                    child: Text('농가 찾기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kHangyeolInk)),
                   ),
                   if (widget.canManage)
                     IconButton(

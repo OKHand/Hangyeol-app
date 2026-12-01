@@ -9,6 +9,17 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기 단계별 진행·접기 UI, 검색 횟수(4/6/8회), 키워드 설정 및 제목 정리
+
+- 요청: 검색 과정을 AI 대화처럼 단계별 소요 시간과 함께 순차 표시(이전 단계 자동 축소·클릭 확대, 완료 후 접힘), `절약/심층`을 `4회/6회/8회`로 변경, 검색 키워드 설정 추가, 제목에서 `(FarmFinder)` 제거 후 검증·배포.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`:
+    - 제목을 `농가 찾기`로 정리(`(FarmFinder)` 제거).
+    - 1·2단계 모드를 `검색 횟수: 4회 · 6회 · 8회` 선택으로 변경(`searchCount` + 하위호환 `mode` 전달).
+    - 탐색·추적 진행 중 단계별 실시간 소요 시간과 이전 단계 자동 축소/확대 UI(`_buildLiveProgressSection`) 및 완료 후 단계별 소요 시간 포함 접이식 과정 카드(`_buildTraceStepsSection`)를 결과 상단에 배치.
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `검색 키워드 설정` 4종(1단계 기본·확장·네이버, 2단계 추적 키워드) 입력·저장 UI 추가.
+  - `apps/flutter_shell/test/farm_finder_test.dart`: 제목, `4회/6회/8회` 선택 및 `searchCount` 전달, 키워드 설정 저장 검증 추가(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+
 ## 2026-12-01 · Antigravity · 농가 찾기 설정 Tavily 우선 · Serper 후순위 안내 및 정식 빌드(87/88) Drive 게시
 
 - 요청: 웹검색 우선순위를 Tavily 우선 · Serper 후순위로 명확히 안내하고 한결 앱(Public) 빌드·배포 진행.

@@ -21,6 +21,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
   final _modelCtrl = TextEditingController();
   final _sheetIdCtrl = TextEditingController();
   final _sheetTabCtrl = TextEditingController();
+  final _discoverKeywordsCtrl = TextEditingController();
+  final _discoverExtraKeywordsCtrl = TextEditingController();
+  final _discoverNaverKeywordsCtrl = TextEditingController();
+  final _traceKeywordsCtrl = TextEditingController();
   final _webhookCtrl = TextEditingController();
   final _searxngUrlCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
@@ -56,6 +60,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     _modelCtrl.dispose();
     _sheetIdCtrl.dispose();
     _sheetTabCtrl.dispose();
+    _discoverKeywordsCtrl.dispose();
+    _discoverExtraKeywordsCtrl.dispose();
+    _discoverNaverKeywordsCtrl.dispose();
+    _traceKeywordsCtrl.dispose();
     _webhookCtrl.dispose();
     _searxngUrlCtrl.dispose();
     _geminiCtrl.dispose();
@@ -100,6 +108,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
       _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
       _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
       _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
+      _discoverKeywordsCtrl.text = (cfg['discoverKeywords'] as String?) ?? '작목반 대표 농가';
+      _discoverExtraKeywordsCtrl.text = (cfg['discoverExtraKeywords'] as String?) ?? '공선출하회 영농조합 명인';
+      _discoverNaverKeywordsCtrl.text = (cfg['discoverNaverKeywords'] as String?) ?? '작목반 농원';
+      _traceKeywordsCtrl.text = (cfg['traceKeywords'] as String?) ?? '주소 연락처 전화';
       _searxngUrlCtrl.text = (cfg['searxngUrl'] as String?) ?? '';
     });
   }
@@ -115,6 +127,10 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
         'geminiModel': _modelCtrl.text.trim(),
         'googleSheetId': _sheetIdCtrl.text.trim(),
         'googleSheetTab': _sheetTabCtrl.text.trim(),
+        'discoverKeywords': _discoverKeywordsCtrl.text.trim(),
+        'discoverExtraKeywords': _discoverExtraKeywordsCtrl.text.trim(),
+        'discoverNaverKeywords': _discoverNaverKeywordsCtrl.text.trim(),
+        'traceKeywords': _traceKeywordsCtrl.text.trim(),
         if (_clearSearxng) 'clearSearxng': true else if (_searxngUrlCtrl.text.trim().isNotEmpty) 'searxngUrl': _searxngUrlCtrl.text.trim(),
         if (_clearWebhook) 'clearWebhook': true else if (_webhookCtrl.text.trim().isNotEmpty) 'webhookUrl': _webhookCtrl.text.trim(),
         if (_clearGemini) 'clearGemini': true else if (_geminiCtrl.text.trim().isNotEmpty) 'geminiApiKey': _geminiCtrl.text.trim(),
@@ -325,6 +341,44 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   clearFlag: _clearWebhook,
                   onClearChanged: (v) => _clearWebhook = v,
                   hint: 'https://script.google.com/macros/s/.../exec',
+                ),
+                const Divider(height: 24),
+                const Text('검색 키워드 설정 (비우면 기본값 복원)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('ff-setting-discover-keywords'),
+                  controller: _discoverKeywordsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '1단계 기본 탐색 키워드',
+                    hintText: '작목반 대표 농가',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-discover-extra-keywords'),
+                  controller: _discoverExtraKeywordsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '1단계 확장 탐색 키워드 (6~8회 검색 시 추가)',
+                    hintText: '공선출하회 영농조합 명인',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-discover-naver-keywords'),
+                  controller: _discoverNaverKeywordsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '1단계 네이버 탐색 키워드',
+                    hintText: '작목반 농원',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('ff-setting-trace-keywords'),
+                  controller: _traceKeywordsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '2단계 주소·연락처 추적 키워드',
+                    hintText: '주소 연락처 전화',
+                  ),
                 ),
                 const Divider(height: 24),
                 const Text('외부 API 인증키 (서버 ScriptProperties 보관)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
