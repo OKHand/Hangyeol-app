@@ -9,12 +9,15 @@
 
 ---
 
-## 2026-12-01 · Antigravity · 농가 찾기 설정 Tavily 우선 · Serper 후순위 안내 및 정식 빌드 배포 준비
+## 2026-12-01 · Antigravity · 농가 찾기 설정 Tavily 우선 · Serper 후순위 안내 및 정식 빌드(87/88) Drive 게시
 
-- 요청: 웹검색 우선순위를 Tavily 우선 · Serper 후순위로 명확히 안내하고 한결 앱(Public) 배포 진행.
+- 요청: 웹검색 우선순위를 Tavily 우선 · Serper 후순위로 명확히 안내하고 한결 앱(Public) 빌드·배포 진행.
 - 변경:
   - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: Tavily(`우선 사용 · 선택`) 및 Serper(`후순위 보조 · 선택`) 입력 라벨 정리.
-  - `apps/flutter_shell/test/farm_finder_test.dart`: 라벨 갱신 및 전체 위젯 테스트 검증(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+  - `apps/flutter_shell/test/farm_finder_test.dart`: 라벨 갱신 및 전체 위젯 테스트 검증(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과, GitHub Actions `Client development packages` 내 `flutter analyze --no-pub` + `flutter test --no-pub` 통과).
+- 정식 버전 빌드 및 Google Drive 업데이트 폴더 게시 완료 (`a41b174`, `updates.publish` 앱 내 업데이트 등록 및 Apps Script `api` 서버 재배포는 미실행):
+  - **Android 정식 버전 (`0.2.0 · 빌드 87`, `run 46557241824`)**: `Hangyeol-android-0.2.0-87.apk` (`56,756,326` bytes, SHA-256 `bce443a2a3e710a1f4f6daa9823d4b8e7b90b8d4bd30f70587528976017ed1ed`) → https://drive.google.com/file/d/1nFz70QP7Q0-MjdyT15k7jrhVkMfSlE4U/view?usp=drivesdk
+  - **Windows 정식 버전 (`0.2.0 · 빌드 88`, `run 46557245512`)**: `Hangyeol-windows-0.2.0-88.zip` (`13,950,827` bytes, SHA-256 `d17c7cebee3453b25a9b6128e8f615587518abff881ee59e08d1ebda0871e11c`) → https://drive.google.com/file/d/1hy99y1iiEvwl7MRUx_1mj-OJhSwivyr6/view?usp=drivesdk
 
 ## 2026-12-01 · Antigravity · 농가 찾기 관리자 설정 Tavily API 키 입력·상태 배지·진단 추가
 
