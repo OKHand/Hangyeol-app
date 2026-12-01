@@ -9,6 +9,19 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기(FarmFinder 1·2단계) 서버리스 탭 및 관리자 API·시트 설정 이식
+
+- 요청: 웹·API 플랫폼(`OKHand/Hangyeol`)에 구현된 FarmFinder 1·2단계 기능을 한결씨드 온라인 앱(Flutter + Apps Script 서버리스)에 이식.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`: `FarmFinderPage` 추가.
+    - 1단계(주산지 발굴): 지역·품목·보조 키워드 입력, `절약(eco)`/`심층(deep)` 모드, 새로 조회 토글, 유형별 필터 칩, 결과 카드 내 `2단계 주소 추적` 단서 전달(절약 모드 기본) 및 `시트 저장`·출처 링크·탐색 과정(`traceSteps`) 제공.
+    - 2단계(주소·연락처 추적): 단체명·농가명·대표자·단서·URL 기반 추적, 검증 상태(`확정`/`추정`/`미확인`·신뢰도 점수) 표시, 주소 수동 편집 시 `확정→추정` 전환, `도로명 재검증` 및 `시트 저장`·추적 과정 표시, `viewer` 열람 전용 차단.
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `FarmFinderSettingsPage` 추가 (`Gemini`·`네이버`·`Serper`·`GAP`·`도로명주소`·`구글 시트 웹훅` 설정 상태 0호출 조회, 키/시트 저장, 수동 연결 진단, 탐색 캐시 초기화).
+  - `apps/flutter_shell/lib/src/serverless/app.dart`, `client.dart`: 하단 내비게이션에 `농가 찾기` 탭 및 `설정 > 관리자 설정 > 농가 찾기 API·시트 설정` 연결, `farmfinder.*` 요청 타임아웃(120초) 확장, `_SettingsPage` `Material` 래핑으로 최신 Flutter `ListTile` 검사 호환성 보완.
+  - `apps/flutter_shell/lib/src/market/market_setup.dart`: `_sectionCard`를 `Material` 기반으로 통일해 `ListTile` 배경 검사 오류 방지.
+  - `apps/flutter_shell/test/market_navigation_test.dart`, `apps/flutter_shell/test/farm_finder_test.dart`: 하단 6개 탭 검증 갱신 및 1→2단계 전달·수동 수정 등급 전환·재검증·시트 저장·`viewer` 차단·관리자 설정 진단 위젯 테스트 추가 (`dart analyze` 무결점 · Flutter 전체 `118/118` 통과).
+- 남은 작업: 사용자 요청 시 Android(고정 서명 키 유지)·Windows 정식 빌드 및 Google Drive / `updates.publish` 배포 진행.
+
 ## 2026-11-20 · Antigravity · ERP 6개 모드 칩 좌우 균등 정렬 및 상단 앱바 계정 줄·우측 액션 버튼 정렬
 
 - 요청:

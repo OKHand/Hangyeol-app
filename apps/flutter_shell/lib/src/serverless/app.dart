@@ -15,6 +15,8 @@ import 'app_updates.dart';
 import 'photo_cache_settings.dart';
 import 'industry_news.dart';
 import 'news_discord_settings.dart';
+import 'farm_finder.dart';
+import 'farm_finder_settings.dart';
 import '../ui/hangyeol_theme.dart';
 abstract class SessionVault {
   Future<String?> read(String key);
@@ -145,15 +147,18 @@ class _AuthHomeState extends State<_AuthHome> with WidgetsBindingObserver {
       else FilledButton.icon(key:const Key('google-login'),onPressed:_busy||_client==null?null:_start,icon:const Icon(Icons.login),label:Text(_busy?'확인 중…':'Google 로그인')),
       if(_error.isNotEmpty)...[const SizedBox(height:16),Text(_error,textAlign:TextAlign.center,style:TextStyle(color:Theme.of(context).colorScheme.error))],
     ]))))));}
-    final manage=(user['permissions'] as List? ?? []).contains('staff.manage');
+    final perms = (user['permissions'] as List? ?? []);
+    final manage = perms.contains('staff.manage');
+    final canWrite = perms.contains('records.writeOwn');
     final roleLabel=const {'owner':'최초 관리자','admin':'관리자','member':'직원','viewer':'조회자'}[user['role']]??'${user['role']??''}';
     return Scaffold(appBar:AppBar(toolbarHeight:54,bottom:const PreferredSize(preferredSize:Size.fromHeight(1),child:Divider(height:1,color:kHangyeolDivider)),titleSpacing:14,title:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.eco,size:20,color:kHangyeolPrimary),SizedBox(width:6),Text('한결씨드 온라인')]),const SizedBox(height:1),Text('${user['email']} · $roleLabel',overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w400,color:kHangyeolMuted))]),actions:[Padding(padding:const EdgeInsets.only(top:16,right:4),child:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'계정·권한 새로 확인',onPressed:_refreshUser,icon:const Icon(Icons.refresh,size:20)),IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'로그아웃',onPressed:_busy?null:_logout,icon:const Icon(Icons.logout,size:20))]))]),body:SafeArea(child:Column(children:[if(_error.isNotEmpty)Padding(padding:const EdgeInsets.all(6),child:Text(_error,style:TextStyle(color:Theme.of(context).colorScheme.error))),Expanded(child:IndexedStack(index:_tab,children:[
       DemoErpPage(key:ValueKey('erp-${user['email']}'),loadReport:_report,loadSuggestions:_suggestions,refreshSuggestions:_refreshSuggestions),
-      _visitedTabs.contains(1)?OnlinePhotosPage(key:ValueKey('photos-${user['email']}'),client:_client!,email:user['email'] as String,canCreate:(user['permissions'] as List? ?? []).contains('photos.create'),owner:user['role']=='owner',canManage:manage,onAuthError:_handle,settingsRevision:_photoSettingsRevision,repository:_photosFor(),useAccountStorage:true):const SizedBox.shrink(),
+      _visitedTabs.contains(1)?OnlinePhotosPage(key:ValueKey('photos-${user['email']}'),client:_client!,email:user['email'] as String,canCreate:perms.contains('photos.create'),owner:user['role']=='owner',canManage:manage,onAuthError:_handle,settingsRevision:_photoSettingsRevision,repository:_photosFor(),useAccountStorage:true):const SizedBox.shrink(),
       _visitedTabs.contains(2)?MarketPricesPage(key:ValueKey('market-${user['email']}'),client:_client!,onAuthError:_handle,canManage:manage,email:'${user['email']??''}'):const SizedBox.shrink(),
       _visitedTabs.contains(3)?IndustryNewsPage(key:ValueKey('news-${user['email']}'),client:_client!,onAuthError:_handle,email:'${user['email']??''}'):const SizedBox.shrink(),
-      _visitedTabs.contains(4)?_SettingsPage(client:_client!,user:user,manage:manage,onAuthError:_handle,onPhotoCache:_openPhotoCache,onConnectionsChanged:(){if(mounted){setState(()=>_photoSettingsRevision++);}}):const SizedBox.shrink(),
-    ]))])),bottomNavigationBar:DecoratedBox(decoration:const BoxDecoration(color:kHangyeolCanvas,border:Border(top:BorderSide(color:kHangyeolDivider,width:0.8))),child:NavigationBar(height:58,selectedIndex:_tab,onDestinationSelected:(value){FocusScope.of(context).unfocus();setState((){_visitedTabs.add(value);_tab=value;});},destinations:const [NavigationDestination(icon:Icon(Icons.table_chart_outlined),selectedIcon:Icon(Icons.table_chart),label:'ERP'),NavigationDestination(icon:Icon(Icons.photo_library_outlined),selectedIcon:Icon(Icons.photo_library),label:'작황 사진'),NavigationDestination(key:Key('open-market-prices'),icon:Icon(Icons.show_chart),selectedIcon:Icon(Icons.show_chart),label:'농산물 시세'),NavigationDestination(key:Key('open-industry-news'),icon:Icon(Icons.newspaper_outlined),selectedIcon:Icon(Icons.newspaper),label:'업계 뉴스'),NavigationDestination(icon:Icon(Icons.settings_outlined),selectedIcon:Icon(Icons.settings),label:'설정')])));
+      _visitedTabs.contains(4)?FarmFinderPage(key:ValueKey('farmfinder-${user['email']}'),client:_client!,onAuthError:_handle,canWrite:canWrite,canManage:manage):const SizedBox.shrink(),
+      _visitedTabs.contains(5)?_SettingsPage(client:_client!,user:user,manage:manage,onAuthError:_handle,onPhotoCache:_openPhotoCache,onConnectionsChanged:(){if(mounted){setState(()=>_photoSettingsRevision++);}}):const SizedBox.shrink(),
+    ]))])),bottomNavigationBar:DecoratedBox(decoration:const BoxDecoration(color:kHangyeolCanvas,border:Border(top:BorderSide(color:kHangyeolDivider,width:0.8))),child:NavigationBar(height:58,selectedIndex:_tab,onDestinationSelected:(value){FocusScope.of(context).unfocus();setState((){_visitedTabs.add(value);_tab=value;});},destinations:const [NavigationDestination(icon:Icon(Icons.table_chart_outlined),selectedIcon:Icon(Icons.table_chart),label:'ERP'),NavigationDestination(icon:Icon(Icons.photo_library_outlined),selectedIcon:Icon(Icons.photo_library),label:'작황 사진'),NavigationDestination(key:Key('open-market-prices'),icon:Icon(Icons.show_chart),selectedIcon:Icon(Icons.show_chart),label:'농산물 시세'),NavigationDestination(key:Key('open-industry-news'),icon:Icon(Icons.newspaper_outlined),selectedIcon:Icon(Icons.newspaper),label:'업계 뉴스'),NavigationDestination(key:Key('open-farm-finder'),icon:Icon(Icons.travel_explore_outlined),selectedIcon:Icon(Icons.travel_explore),label:'농가 찾기'),NavigationDestination(icon:Icon(Icons.settings_outlined),selectedIcon:Icon(Icons.settings),label:'설정')])));
   }
 }
 class _SettingsPage extends StatelessWidget {
@@ -183,7 +188,7 @@ class _SettingsPage extends StatelessWidget {
       if(i>0){spaced.add(const Divider(height:1,indent:56,color:kHangyeolDivider));}
       spaced.add(items[i]);
     }
-    return Container(
+    return Material(
       color:kHangyeolCanvas,
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Padding(padding:const EdgeInsets.fromLTRB(16,12,16,4),child:Text(heading,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:kHangyeolMuted))),
@@ -195,7 +200,7 @@ class _SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context){
     final roleLabel=const {'owner':'최초 관리자','admin':'관리자','member':'직원','viewer':'조회자'}[user['role']]??'${user['role']??''}';
-    return ColoredBox(
+    return Material(
       color:kHangyeolCanvas,
       child:Align(
         alignment:Alignment.topCenter,
@@ -260,6 +265,13 @@ class _SettingsPage extends StatelessWidget {
                   title:'업계 뉴스 Discord 알림',
                   subtitle:'매주 월요일 오전 10시 주간 브리핑 웹훅 설정',
                   onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>NewsDiscordSettingsPage(client:client,onAuthError:onAuthError))),
+                ),
+                _tile(
+                  tileKey:const Key('settings-farm-finder'),
+                  icon:Icons.travel_explore_outlined,
+                  title:'농가 찾기 API·시트 설정',
+                  subtitle:'Gemini·공공데이터 키, 시트 웹훅 및 연결 진단',
+                  onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>FarmFinderSettingsPage(client:client,onAuthError:onAuthError))),
                 ),
                 _tile(
                   tileKey:const Key('settings-staff'),

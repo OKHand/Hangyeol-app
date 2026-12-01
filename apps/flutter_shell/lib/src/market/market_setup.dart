@@ -170,22 +170,22 @@ class _MarketSetupPageState extends State<MarketSetupPage> {
   );
 
   Widget _sectionCard({required IconData icon,required String title,Widget? trailing,required List<Widget> children}){
-    return Container(
-      padding:const EdgeInsets.all(14),
-      decoration:BoxDecoration(
-        color:kHangyeolSurface,
-        borderRadius:BorderRadius.circular(16),
-      ),
-      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(children:[
-          Icon(icon,size:18,color:_primary),
-          const SizedBox(width:6),
-          Expanded(child:Text(title,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w700,color:kHangyeolInk))),
-          if(trailing!=null)trailing,
+    return Material(
+      color:kHangyeolSurface,
+      borderRadius:BorderRadius.circular(16),
+      child:Padding(
+        padding:const EdgeInsets.all(14),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Row(children:[
+            Icon(icon,size:18,color:_primary),
+            const SizedBox(width:6),
+            Expanded(child:Text(title,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w700,color:kHangyeolInk))),
+            if(trailing!=null)trailing,
+          ]),
+          const SizedBox(height:10),
+          ...children,
         ]),
-        const SizedBox(height:10),
-        ...children,
-      ]),
+      ),
     );
   }
 
