@@ -9,6 +9,13 @@
 
 ---
 
+## 2026-12-01 · Antigravity · 농가 찾기 설정 Tavily 우선 · Serper 후순위 안내 및 정식 빌드 배포 준비
+
+- 요청: 웹검색 우선순위를 Tavily 우선 · Serper 후순위로 명확히 안내하고 한결 앱(Public) 배포 진행.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: Tavily(`우선 사용 · 선택`) 및 Serper(`후순위 보조 · 선택`) 입력 라벨 정리.
+  - `apps/flutter_shell/test/farm_finder_test.dart`: 라벨 갱신 및 전체 위젯 테스트 검증(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+
 ## 2026-12-01 · Antigravity · 농가 찾기 관리자 설정 Tavily API 키 입력·상태 배지·진단 추가
 
 - 요청: FarmFinder 설정 화면에서 Tavily 웹 검색 API 키를 직접 입력·저장·진단할 수 있도록 UI 추가.

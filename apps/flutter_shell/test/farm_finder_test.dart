@@ -236,7 +236,7 @@ void main() {
     expect(find.text('DuckDuckGo 연결됨'), findsOneWidget);
     expect(find.text('SearXNG 미설정'), findsOneWidget);
 
-    final tavilyField = find.widgetWithText(TextField, 'Tavily 웹 검색 API 키 (선택)');
+    final tavilyField = find.widgetWithText(TextField, 'Tavily 웹 검색 API 키 (우선 사용 · 선택)');
     await tester.scrollUntilVisible(tavilyField, 200, scrollable: find.byType(Scrollable).first);
     await tester.enterText(tavilyField, 'tvly-test-key-1234');
     final searxField = find.widgetWithText(TextField, 'SearXNG 인스턴스 URL (선택 · 비워두면 공개 서버 사용)');

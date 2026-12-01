@@ -372,7 +372,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const SizedBox(height: 10),
                 _secretField(
                   controller: _tavilyCtrl,
-                  label: 'Tavily 웹 검색 API 키 (선택)',
+                  label: 'Tavily 웹 검색 API 키 (우선 사용 · 선택)',
                   configured: envStatus['tavily'] == true,
                   clearFlag: _clearTavily,
                   onClearChanged: (v) => _clearTavily = v,
@@ -381,7 +381,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                 const SizedBox(height: 10),
                 _secretField(
                   controller: _serperCtrl,
-                  label: 'Serper 웹 검색 API 키 (선택)',
+                  label: 'Serper 웹 검색 API 키 (후순위 보조 · 선택)',
                   configured: envStatus['serper'] == true,
                   clearFlag: _clearSerper,
                   onClearChanged: (v) => _clearSerper = v,
