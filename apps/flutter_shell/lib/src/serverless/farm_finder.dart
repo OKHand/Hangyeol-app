@@ -147,8 +147,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
   }
 
   String _formatDuration(int ms) {
-    if (ms < 100) return '0.1초';
-    return '${(ms / 1000).toStringAsFixed(1)}초';
+    if (ms < 1000) {
+      final tenths = (ms / 100).floor().clamp(1, 9);
+      return '0.$tenths초';
+    }
+    return '${ms ~/ 1000}초';
   }
 
   void _startDiscProgress(String region, String crop) {
@@ -167,19 +170,25 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     _discStepStartMs = 0;
     _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (!mounted || !_discBusy) return;
-      setState(() {
-        _discElapsedMs += 100;
-        var nextActive = _discActiveStep;
-        while (nextActive + 1 < thresholds.length && _discElapsedMs >= thresholds[nextActive + 1]) {
-          _discLiveSteps[nextActive].durationMs = _discElapsedMs - _discStepStartMs;
-          _discLiveSteps[nextActive].expanded = false;
-          nextActive++;
-          _discStepStartMs = _discElapsedMs;
-          _discLiveSteps[nextActive].expanded = true;
-        }
-        _discActiveStep = nextActive;
-        _discLiveSteps[_discActiveStep].durationMs = _discElapsedMs - _discStepStartMs;
-      });
+      final prevTotal = _formatDuration(_discElapsedMs);
+      final prevStep = _formatDuration(_discLiveSteps[_discActiveStep].durationMs);
+      final prevActive = _discActiveStep;
+      _discElapsedMs += 100;
+      var nextActive = _discActiveStep;
+      while (nextActive + 1 < thresholds.length && _discElapsedMs >= thresholds[nextActive + 1]) {
+        _discLiveSteps[nextActive].durationMs = _discElapsedMs - _discStepStartMs;
+        _discLiveSteps[nextActive].expanded = false;
+        nextActive++;
+        _discStepStartMs = _discElapsedMs;
+        _discLiveSteps[nextActive].expanded = true;
+      }
+      _discActiveStep = nextActive;
+      _discLiveSteps[_discActiveStep].durationMs = _discElapsedMs - _discStepStartMs;
+      if (nextActive != prevActive ||
+          _formatDuration(_discElapsedMs) != prevTotal ||
+          _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
+        setState(() {});
+      }
     });
   }
 
@@ -204,19 +213,25 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     _traceStepStartMs = 0;
     _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (!mounted || !_traceBusy) return;
-      setState(() {
-        _traceElapsedMs += 100;
-        var nextActive = _traceActiveStep;
-        while (nextActive + 1 < thresholds.length && _traceElapsedMs >= thresholds[nextActive + 1]) {
-          _traceLiveSteps[nextActive].durationMs = _traceElapsedMs - _traceStepStartMs;
-          _traceLiveSteps[nextActive].expanded = false;
-          nextActive++;
-          _traceStepStartMs = _traceElapsedMs;
-          _traceLiveSteps[nextActive].expanded = true;
-        }
-        _traceActiveStep = nextActive;
-        _traceLiveSteps[_traceActiveStep].durationMs = _traceElapsedMs - _traceStepStartMs;
-      });
+      final prevTotal = _formatDuration(_traceElapsedMs);
+      final prevStep = _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs);
+      final prevActive = _traceActiveStep;
+      _traceElapsedMs += 100;
+      var nextActive = _traceActiveStep;
+      while (nextActive + 1 < thresholds.length && _traceElapsedMs >= thresholds[nextActive + 1]) {
+        _traceLiveSteps[nextActive].durationMs = _traceElapsedMs - _traceStepStartMs;
+        _traceLiveSteps[nextActive].expanded = false;
+        nextActive++;
+        _traceStepStartMs = _traceElapsedMs;
+        _traceLiveSteps[nextActive].expanded = true;
+      }
+      _traceActiveStep = nextActive;
+      _traceLiveSteps[_traceActiveStep].durationMs = _traceElapsedMs - _traceStepStartMs;
+      if (nextActive != prevActive ||
+          _formatDuration(_traceElapsedMs) != prevTotal ||
+          _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
+        setState(() {});
+      }
     });
   }
 
