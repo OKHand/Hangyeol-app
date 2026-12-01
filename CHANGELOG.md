@@ -19,6 +19,9 @@
     - 탐색·추적 진행 중 단계별 실시간 소요 시간과 이전 단계 자동 축소/확대 UI(`_buildLiveProgressSection`) 및 완료 후 단계별 소요 시간 포함 접이식 과정 카드(`_buildTraceStepsSection`)를 결과 상단에 배치.
   - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `검색 키워드 설정` 4종(1단계 기본·확장·네이버, 2단계 추적 키워드) 입력·저장 UI 추가.
   - `apps/flutter_shell/test/farm_finder_test.dart`: 제목, `4회/6회/8회` 선택 및 `searchCount` 전달, 키워드 설정 저장 검증 추가(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+- 정식 버전 빌드·Google Drive 게시·앱 내 업데이트(`updates.publish`) 등록 완료 (`1e8a897`):
+  - **Android 정식 버전 (`0.2.0 · 빌드 89`, `run 46562615661`)**: `Hangyeol-android-0.2.0-89.apk` (`56,789,138` bytes, SHA-256 `c1b7db89cb34a0f5008c21775939027a33fb4d3eea956982c126905d86f07c66`) → https://drive.google.com/file/d/1GYRHhCYlBXK69g_0PW5UrrmXsivlsbxo/view?usp=drivesdk
+  - **Windows 정식 버전 (`0.2.0 · 빌드 90`, `run 46562615972`)**: `Hangyeol-windows-0.2.0-90.zip` (`13,960,740` bytes, SHA-256 `34189e56b5efffda1a2548c06c69abed657112c009265cb7320e7e045c1279a7`) → https://drive.google.com/file/d/1YPsf-EwCDb6T4mID9sXYSpY68PNzAkBR/view?usp=drivesdk
 
 ## 2026-12-01 · Antigravity · 농가 찾기 설정 Tavily 우선 · Serper 후순위 안내 및 정식 빌드(87/88) Drive 게시
 
