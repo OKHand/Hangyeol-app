@@ -15,6 +15,9 @@
 - 변경:
   - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: `Groq 보조` 상태 배지, `Groq 보조 모델` 입력(`llama-3.3-70b-versatile` 기본값), `Groq API 키` 입력/삭제 및 진단 키(`groq`) 추가.
   - `apps/flutter_shell/test/farm_finder_test.dart`: Groq 모델·키 저장 및 진단 요청 검증 추가(`flutter test --no-pub test/farm_finder_test.dart` 3/3 통과).
+- 정식 버전 빌드·Google Drive 게시·앱 내 업데이트(`updates.publish`) 등록 완료 (`48834b7`, 중단 버튼 + 1초 단위 소요 시간 + Groq 설정 포함):
+  - **Android 정식 버전 (`0.2.0 · 빌드 93`, `run 46567976959`)**: `Hangyeol-android-0.2.0-93.apk` (`56,805,554` bytes, SHA-256 `1233bc80c33fb112b418775e7478c08555194c29bf2f0fce86765c80503d9550`) → https://drive.google.com/file/d/1zlgoIPs5XlH9LYDc0TpAYeXylCzTskCG/view?usp=drivesdk
+  - **Windows 정식 버전 (`0.2.0 · 빌드 94`, `run 46567981019`)**: `Hangyeol-windows-0.2.0-94.zip` (`13,961,603` bytes, SHA-256 `143686051e6a4da0a0ffef1adbb8fb663556e364a130beacd0268ffbf206d1cf`) → https://drive.google.com/file/d/1nGg9DmXTD2VJmI4G2ysDr_uCPlNhh5ph/view?usp=drivesdk
 
 ## 2026-12-01 · Antigravity · 농가 찾기 검색 중단(취소) 버튼 추가 및 소요 시간 1초 단위 표기 개선
 
