@@ -9,6 +9,12 @@
 
 ---
 
+## 2026-12-02 · Antigravity · 농가 찾기 수동 주소 검증 다중 선택 및 장소명 추정 구분
+
+- 요청: 주소 검색 결과 신뢰성 판단 강화 및 오류 수정 후 앱 배포.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`: 수동 주소 검증 결과가 2건 이상이면 사용자 선택 다이얼로그를 표시하고, `matchType == 'place'`(장소명 추정)는 `추정 · 75점`으로 구분.
+
 ## 2026-12-01 · Antigravity · 농가 찾기 설정에 Groq 보조 API 키 · 모델명 입력 및 진단 추가
 
 - 요청: Gemini 한도 초과 시 보조로 사용할 Groq API 키와 모델명을 설정 화면에서 입력·진단할 수 있도록 추가.

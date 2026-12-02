@@ -404,17 +404,61 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
         (res['addresses'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
       );
       if (res['ok'] == true && addresses.isNotEmpty) {
-        final top = addresses.first;
+        Map<String, dynamic>? chosen = addresses.first;
+        if (addresses.length > 1) {
+          chosen = await showDialog<Map<String, dynamic>>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('검증된 주소 선택'),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final addr in addresses)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            (addr['roadAddress'] as String?)?.isNotEmpty == true
+                                ? (addr['roadAddress'] as String)
+                                : ((addr['jibunAddress'] as String?) ?? ''),
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            [
+                              if ((addr['buildingName'] as String?)?.isNotEmpty == true) addr['buildingName'],
+                              if ((addr['postalCode'] as String?)?.isNotEmpty == true) '우편 ${addr['postalCode']}',
+                              if (addr['matchType'] == 'place') '장소명 추정' else '주소 일치',
+                            ].join(' · '),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop(addr),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('취소')),
+              ],
+            ),
+          );
+          if (!mounted || chosen == null) return;
+        }
+        final top = chosen;
+        final isPlace = top['matchType'] == 'place';
         setState(() {
           draft.roadCtrl.text = (top['roadAddress'] as String?) ?? draft.roadCtrl.text;
           draft.jibunCtrl.text = (top['jibunAddress'] as String?) ?? draft.jibunCtrl.text;
           draft.postalCtrl.text = (top['postalCode'] as String?) ?? draft.postalCtrl.text;
-          draft.status = '확정';
-          draft.confidenceScore = 95;
-          draft.reasoningSummary = '행안부 도로명주소 API 수동 검증 일치';
+          draft.status = isPlace ? '추정' : '확정';
+          draft.confidenceScore = isPlace ? 75 : 95;
+          draft.reasoningSummary = isPlace ? 'VWorld 장소명 수동 확인 (직접 검증 권장)' : '도로명주소 API 수동 검증 일치';
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('도로명 주소 확인 완료: ${top['roadAddress']}')),
+          SnackBar(content: Text('주소 확인 완료: ${top['roadAddress'] ?? top['jibunAddress']}')),
         );
       } else {
         setState(() {
