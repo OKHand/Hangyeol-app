@@ -9,6 +9,15 @@
 
 ---
 
+## 2026-12-02 · Antigravity · 농가 찾기 실시간 꼬리물기 진행 단계 반영 및 백그라운드 전환 시 검색 유지
+
+- 요청: 실시간 검색 과정에 꼬리물기 재검색 단계를 반영하고, 다른 앱을 켜는 등 백그라운드 전환 후 돌아와도 검색이 멈추지 않도록 개선.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`:
+    - 2단계 실시간 진행을 5단계(`추적 대상·GAP → 웹·뉴스·네이버 → 본문·단서 수집 → 꼬리물기 재검색·주소 검증 → AI 교차 검증`)로 확장.
+    - `WidgetsBindingObserver` + 실제 시각(`DateTime`) 기반 경과 시간 동기화 및 백그라운드 소켓 끊김 시 캐시 기반 자동 재연결(`_callWithResumeRetry`) 추가.
+  - `apps/flutter_shell/lib/src/serverless/client.dart`: `farmfinder.*` 요청 타임아웃을 180초로 연장.
+
 ## 2026-12-02 · Antigravity · 농가 찾기 주소 복사·지도 바로가기 및 전화번호 복사·전화 걸기 버튼 추가
 
 - 요청: 결과 주소·전화번호 옆에 복사 버튼, 주소 옆에 지도 앱 바로가기 버튼, 전화번호 옆에 전화 걸기 버튼 추가.

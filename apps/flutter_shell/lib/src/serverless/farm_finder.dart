@@ -75,7 +75,7 @@ class _TraceCandidateDraft {
   }
 }
 
-class _FarmFinderPageState extends State<FarmFinderPage> {
+class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObserver {
   // Stage 1 controls
   final _regionCtrl = TextEditingController();
   final _cropCtrl = TextEditingController();
@@ -109,6 +109,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
 
   Timer? _discTimer;
   int _discRequestId = 0;
+  DateTime? _discStartedAt;
   List<_LiveSearchStep> _discLiveSteps = [];
   int _discActiveStep = 0;
   int _discElapsedMs = 0;
@@ -116,19 +117,34 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
 
   Timer? _traceTimer;
   int _traceRequestId = 0;
+  DateTime? _traceStartedAt;
   List<_LiveSearchStep> _traceLiveSteps = [];
   int _traceActiveStep = 0;
   int _traceElapsedMs = 0;
   int _traceStepStartMs = 0;
 
+  bool _pausedWhileBusy = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadConfig();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      if (_discBusy || _traceBusy) _pausedWhileBusy = true;
+    } else if (state == AppLifecycleState.resumed) {
+      if (_discBusy) _syncDiscElapsed();
+      if (_traceBusy) _syncTraceElapsed();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _discTimer?.cancel();
     _traceTimer?.cancel();
     _regionCtrl.dispose();
@@ -158,9 +174,34 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     return '${ms ~/ 1000}초';
   }
 
+  static const _discThresholds = [0, 700, 2800, 4800];
+  static const _traceThresholds = [0, 800, 2400, 4200, 6500];
+
+  void _syncDiscElapsed() {
+    if (!mounted || !_discBusy || _discStartedAt == null || _discLiveSteps.isEmpty) return;
+    final prevTotal = _formatDuration(_discElapsedMs);
+    final prevStep = _formatDuration(_discLiveSteps[_discActiveStep].durationMs);
+    final prevActive = _discActiveStep;
+    _discElapsedMs = DateTime.now().difference(_discStartedAt!).inMilliseconds.clamp(0, 600000);
+    var nextActive = _discActiveStep;
+    while (nextActive + 1 < _discThresholds.length && _discElapsedMs >= _discThresholds[nextActive + 1]) {
+      _discLiveSteps[nextActive].durationMs = (_discThresholds[nextActive + 1] - _discStepStartMs).clamp(0, 600000);
+      _discLiveSteps[nextActive].expanded = false;
+      nextActive++;
+      _discStepStartMs = _discThresholds[nextActive];
+      _discLiveSteps[nextActive].expanded = true;
+    }
+    _discActiveStep = nextActive;
+    _discLiveSteps[_discActiveStep].durationMs = (_discElapsedMs - _discStepStartMs).clamp(0, 600000);
+    if (nextActive != prevActive ||
+        _formatDuration(_discElapsedMs) != prevTotal ||
+        _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
+      setState(() {});
+    }
+  }
+
   void _startDiscProgress(String region, String crop) {
     _discTimer?.cancel();
-    const thresholds = [0, 700, 2800, 4800];
     final steps = [
       _LiveSearchStep(title: '검색 조건 · 키워드 준비', detail: '$region · $crop · 최대 $_discSearchCount회 검색'),
       _LiveSearchStep(title: '웹 · 뉴스 검색', detail: 'Google 뉴스 RSS · Tavily · DuckDuckGo 등 최대 $_discSearchCount회 탐색 중'),
@@ -172,76 +213,61 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     _discActiveStep = 0;
     _discElapsedMs = 0;
     _discStepStartMs = 0;
-    _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (!mounted || !_discBusy) return;
-      final prevTotal = _formatDuration(_discElapsedMs);
-      final prevStep = _formatDuration(_discLiveSteps[_discActiveStep].durationMs);
-      final prevActive = _discActiveStep;
-      _discElapsedMs += 100;
-      var nextActive = _discActiveStep;
-      while (nextActive + 1 < thresholds.length && _discElapsedMs >= thresholds[nextActive + 1]) {
-        _discLiveSteps[nextActive].durationMs = _discElapsedMs - _discStepStartMs;
-        _discLiveSteps[nextActive].expanded = false;
-        nextActive++;
-        _discStepStartMs = _discElapsedMs;
-        _discLiveSteps[nextActive].expanded = true;
-      }
-      _discActiveStep = nextActive;
-      _discLiveSteps[_discActiveStep].durationMs = _discElapsedMs - _discStepStartMs;
-      if (nextActive != prevActive ||
-          _formatDuration(_discElapsedMs) != prevTotal ||
-          _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
-        setState(() {});
-      }
-    });
+    _discStartedAt = DateTime.now();
+    _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncDiscElapsed());
   }
 
   void _stopDiscProgress() {
     _discTimer?.cancel();
     _discTimer = null;
+    _discStartedAt = null;
+  }
+
+  void _syncTraceElapsed() {
+    if (!mounted || !_traceBusy || _traceStartedAt == null || _traceLiveSteps.isEmpty) return;
+    final prevTotal = _formatDuration(_traceElapsedMs);
+    final prevStep = _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs);
+    final prevActive = _traceActiveStep;
+    _traceElapsedMs = DateTime.now().difference(_traceStartedAt!).inMilliseconds.clamp(0, 600000);
+    var nextActive = _traceActiveStep;
+    while (nextActive + 1 < _traceThresholds.length && _traceElapsedMs >= _traceThresholds[nextActive + 1]) {
+      _traceLiveSteps[nextActive].durationMs = (_traceThresholds[nextActive + 1] - _traceStepStartMs).clamp(0, 600000);
+      _traceLiveSteps[nextActive].expanded = false;
+      nextActive++;
+      _traceStepStartMs = _traceThresholds[nextActive];
+      _traceLiveSteps[nextActive].expanded = true;
+    }
+    _traceActiveStep = nextActive;
+    _traceLiveSteps[_traceActiveStep].durationMs = (_traceElapsedMs - _traceStepStartMs).clamp(0, 600000);
+    if (nextActive != prevActive ||
+        _formatDuration(_traceElapsedMs) != prevTotal ||
+        _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
+      setState(() {});
+    }
   }
 
   void _startTraceProgress(String target) {
     _traceTimer?.cancel();
-    const thresholds = [0, 800, 2600, 4800];
     final steps = [
       _LiveSearchStep(title: '추적 대상 · GAP 공식 대조', detail: '$target · 최대 $_traceSearchCount회 검색'),
       _LiveSearchStep(title: '웹 · 뉴스 · 네이버 추적', detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중'),
-      _LiveSearchStep(title: '웹페이지 본문 추출 · 주소 검증', detail: '수집 URL 본문 분석 및 도로명/지번 주소 검증 중'),
-      _LiveSearchStep(title: 'AI 교차 검증 · 후보 정리', detail: '확정·추정 신뢰도 판정 및 최종 후보 생성 중'),
+      _LiveSearchStep(title: '웹페이지 본문 추출 · 단서 수집', detail: '수집된 URL 본문에서 대표자·법인·주소 단서 추출 중'),
+      _LiveSearchStep(title: '꼬리물기 재검색 · 주소 검증', detail: '부족한 주소·연락처를 새 단서로 재검색 및 도로명 API 검증 중'),
+      _LiveSearchStep(title: 'AI 교차 검증 · 후보 정리', detail: '공공기관 주소 제외 및 최종 후보 정리 중'),
     ];
     steps[0].expanded = true;
     _traceLiveSteps = steps;
     _traceActiveStep = 0;
     _traceElapsedMs = 0;
     _traceStepStartMs = 0;
-    _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (!mounted || !_traceBusy) return;
-      final prevTotal = _formatDuration(_traceElapsedMs);
-      final prevStep = _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs);
-      final prevActive = _traceActiveStep;
-      _traceElapsedMs += 100;
-      var nextActive = _traceActiveStep;
-      while (nextActive + 1 < thresholds.length && _traceElapsedMs >= thresholds[nextActive + 1]) {
-        _traceLiveSteps[nextActive].durationMs = _traceElapsedMs - _traceStepStartMs;
-        _traceLiveSteps[nextActive].expanded = false;
-        nextActive++;
-        _traceStepStartMs = _traceElapsedMs;
-        _traceLiveSteps[nextActive].expanded = true;
-      }
-      _traceActiveStep = nextActive;
-      _traceLiveSteps[_traceActiveStep].durationMs = _traceElapsedMs - _traceStepStartMs;
-      if (nextActive != prevActive ||
-          _formatDuration(_traceElapsedMs) != prevTotal ||
-          _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
-        setState(() {});
-      }
-    });
+    _traceStartedAt = DateTime.now();
+    _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncTraceElapsed());
   }
 
   void _stopTraceProgress() {
     _traceTimer?.cancel();
     _traceTimer = null;
+    _traceStartedAt = null;
   }
 
   void _clearLeaderMemos() {
@@ -301,6 +327,28 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('주소·연락처 추적을 중단했습니다.')));
   }
 
+  Future<Map<String, dynamic>> _callWithResumeRetry(
+    String action,
+    Map<String, dynamic> params,
+    int Function() currentReqId,
+    int myReqId,
+  ) async {
+    _pausedWhileBusy = false;
+    try {
+      return await widget.client.call(action, params: params);
+    } on PlatformAuthFailure catch (e) {
+      if (e.code == 'CONNECTION_FAILED' && _pausedWhileBusy && mounted && myReqId == currentReqId()) {
+        _pausedWhileBusy = false;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted || myReqId != currentReqId()) rethrow;
+        // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
+        final retryParams = Map<String, dynamic>.from(params)..['forceRefresh'] = false;
+        return await widget.client.call(action, params: retryParams);
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _runDiscover() async {
     if (!widget.canWrite || _discBusy) return;
     final region = _regionCtrl.text.trim();
@@ -317,14 +365,19 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       _startDiscProgress(region, crop);
     });
     try {
-      final res = await widget.client.call('farmfinder.discover', params: {
-        'region': region,
-        'cropItem': crop,
-        'focusHint': _hintCtrl.text.trim(),
-        'searchCount': _discSearchCount,
-        'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
-        'forceRefresh': _discForceRefresh,
-      });
+      final res = await _callWithResumeRetry(
+        'farmfinder.discover',
+        {
+          'region': region,
+          'cropItem': crop,
+          'focusHint': _hintCtrl.text.trim(),
+          'searchCount': _discSearchCount,
+          'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
+          'forceRefresh': _discForceRefresh,
+        },
+        () => _discRequestId,
+        reqId,
+      );
       if (!mounted || reqId != _discRequestId) return;
       _clearLeaderMemos();
       setState(() {
@@ -359,18 +412,23 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
       _startTraceProgress(targetLabel);
     });
     try {
-      final res = await widget.client.call('farmfinder.trace', params: {
-        'cropGroupName': grp,
-        'farmName': farm,
-        'representative': rep,
-        'region': _traceRegionCtrl.text.trim(),
-        'cropItem': _traceCropCtrl.text.trim(),
-        'extraClues': _traceCluesCtrl.text.trim(),
-        'sourceUrl': _traceUrlCtrl.text.trim(),
-        'searchCount': _traceSearchCount,
-        'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
-        'forceRefresh': _traceForceRefresh,
-      });
+      final res = await _callWithResumeRetry(
+        'farmfinder.trace',
+        {
+          'cropGroupName': grp,
+          'farmName': farm,
+          'representative': rep,
+          'region': _traceRegionCtrl.text.trim(),
+          'cropItem': _traceCropCtrl.text.trim(),
+          'extraClues': _traceCluesCtrl.text.trim(),
+          'sourceUrl': _traceUrlCtrl.text.trim(),
+          'searchCount': _traceSearchCount,
+          'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
+          'forceRefresh': _traceForceRefresh,
+        },
+        () => _traceRequestId,
+        reqId,
+      );
       if (!mounted || reqId != _traceRequestId) return;
       _clearTraceDrafts();
       final list = res['candidates'] as List? ?? [];
