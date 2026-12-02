@@ -9,6 +9,14 @@
 
 ---
 
+## 2026-12-02 · Antigravity · 농가 찾기 주소 복사·지도 바로가기 및 전화번호 복사·전화 걸기 버튼 추가
+
+- 요청: 결과 주소·전화번호 옆에 복사 버튼, 주소 옆에 지도 앱 바로가기 버튼, 전화번호 옆에 전화 걸기 버튼 추가.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`:
+    - 2단계 후보 카드 도로명·지번 주소 옆에 복사(`ff-copy-road-*`, `ff-copy-jibun-*`) 및 지도 앱 바로가기(`ff-map-road-*`, `ff-map-jibun-*`, Android `geo:` + 네이버 지도 폴백) 버튼 추가.
+    - 2단계 전화번호 옆(`ff-copy-phone-*`, `ff-call-phone-*`) 및 1단계 결과 전화번호 옆에 복사·전화 걸기(`tel:`) 버튼 추가.
+
 ## 2026-12-02 · Antigravity · 농가 찾기 수동 주소 검증 다중 선택 및 장소명 추정 구분
 
 - 요청: 주소 검색 결과 신뢰성 판단 강화 및 오류 수정 후 앱 배포.

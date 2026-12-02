@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
@@ -523,6 +525,78 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  Future<void> _copyText(String raw, String label) async {
+    final value = raw.trim();
+    if (value.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('복사할 $label 없습니다.')),
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$label 복사했습니다.')),
+    );
+  }
+
+  Future<void> _openMap(String rawAddress) async {
+    final addr = rawAddress.trim();
+    if (addr.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('지도에서 열 주소를 입력해 주세요.')),
+      );
+      return;
+    }
+    final q = Uri.encodeComponent(addr);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final geoUri = Uri.parse('geo:0,0?q=$q');
+      try {
+        if (await launchUrl(geoUri, mode: LaunchMode.externalApplication)) return;
+      } catch (_) {}
+    }
+    final webMapUri = Uri.parse('https://map.naver.com/p/search/$q');
+    try {
+      final launched = await launchUrl(webMapUri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('지도 앱을 열 수 없습니다.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('지도 앱을 열 수 없습니다.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _callPhone(String rawPhone) async {
+    final cleaned = rawPhone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('걸 수 있는 전화번호가 없습니다.')),
+      );
+      return;
+    }
+    final telUri = Uri(scheme: 'tel', path: cleaned);
+    try {
+      final launched = await launchUrl(telUri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('전화 앱을 열 수 없습니다.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('전화 앱을 열 수 없습니다.')),
+        );
+      }
+    }
+  }
+
   Widget _badge(String text, {Color bg = kHangyeolTint, Color fg = kHangyeolPrimary}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -972,6 +1046,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                               icon: const Icon(Icons.open_in_new, size: 16),
                               label: const Text('출처'),
                             ),
+                          if ((l['phone'] as String? ?? '').trim().isNotEmpty) ...[
+                            IconButton(
+                              tooltip: '전화번호 복사',
+                              icon: const Icon(Icons.content_copy, size: 18),
+                              onPressed: () => _copyText(l['phone'] as String, '전화번호를'),
+                            ),
+                            IconButton(
+                              tooltip: '전화 걸기',
+                              icon: const Icon(Icons.call_outlined, size: 18),
+                              onPressed: () => _callPhone(l['phone'] as String),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -1183,22 +1269,62 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      TextField(
-                        key: Key('ff-cand-road-$i'),
-                        controller: d.roadCtrl,
-                        onChanged: (_) {
-                          if (d.status == '확정') setState(() => d.status = '추정');
-                        },
-                        decoration: const InputDecoration(labelText: '도로명 주소 (직접 수정 시 재검증 권장)'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: Key('ff-cand-road-$i'),
+                              controller: d.roadCtrl,
+                              onChanged: (_) {
+                                if (d.status == '확정') setState(() => d.status = '추정');
+                              },
+                              decoration: const InputDecoration(labelText: '도로명 주소 (직접 수정 시 재검증 권장)'),
+                            ),
+                          ),
+                          IconButton(
+                            key: Key('ff-copy-road-$i'),
+                            tooltip: '도로명 주소 복사',
+                            icon: const Icon(Icons.content_copy, size: 18),
+                            onPressed: () => _copyText(d.roadCtrl.text, '도로명 주소를'),
+                          ),
+                          IconButton(
+                            key: Key('ff-map-road-$i'),
+                            tooltip: '지도 앱으로 열기',
+                            icon: const Icon(Icons.map_outlined, size: 20),
+                            onPressed: () => _openMap(
+                              d.roadCtrl.text.trim().isNotEmpty ? d.roadCtrl.text : d.jibunCtrl.text,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 6),
-                      TextField(
-                        key: Key('ff-cand-jibun-$i'),
-                        controller: d.jibunCtrl,
-                        onChanged: (_) {
-                          if (d.status == '확정') setState(() => d.status = '추정');
-                        },
-                        decoration: const InputDecoration(labelText: '지번 주소'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: Key('ff-cand-jibun-$i'),
+                              controller: d.jibunCtrl,
+                              onChanged: (_) {
+                                if (d.status == '확정') setState(() => d.status = '추정');
+                              },
+                              decoration: const InputDecoration(labelText: '지번 주소'),
+                            ),
+                          ),
+                          IconButton(
+                            key: Key('ff-copy-jibun-$i'),
+                            tooltip: '지번 주소 복사',
+                            icon: const Icon(Icons.content_copy, size: 18),
+                            onPressed: () => _copyText(d.jibunCtrl.text, '지번 주소를'),
+                          ),
+                          IconButton(
+                            key: Key('ff-map-jibun-$i'),
+                            tooltip: '지도 앱으로 열기',
+                            icon: const Icon(Icons.map_outlined, size: 20),
+                            onPressed: () => _openMap(
+                              d.jibunCtrl.text.trim().isNotEmpty ? d.jibunCtrl.text : d.roadCtrl.text,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 6),
                       Row(
@@ -1216,6 +1342,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> {
                               controller: d.phoneCtrl,
                               decoration: const InputDecoration(labelText: '전화번호'),
                             ),
+                          ),
+                          IconButton(
+                            key: Key('ff-copy-phone-$i'),
+                            tooltip: '전화번호 복사',
+                            icon: const Icon(Icons.content_copy, size: 18),
+                            onPressed: () => _copyText(d.phoneCtrl.text, '전화번호를'),
+                          ),
+                          IconButton(
+                            key: Key('ff-call-phone-$i'),
+                            tooltip: '전화 걸기',
+                            icon: const Icon(Icons.call_outlined, size: 20),
+                            onPressed: () => _callPhone(d.phoneCtrl.text),
                           ),
                         ],
                       ),
