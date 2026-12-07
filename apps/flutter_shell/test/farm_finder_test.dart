@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hangyeol_platform/src/serverless/client.dart';
@@ -10,6 +11,7 @@ class _FakeClient extends AppsScriptPlatformClient {
   final List<({String action, Map<String, dynamic>? params})> calls = [];
   bool geminiConfigured = true;
   String geminiModel = 'gemini-2.5-flash';
+  Future<Map<String, dynamic>> Function(String action, Map<String, dynamic>? params)? callOverride;
 
   @override
   Future<Map<String, dynamic>> call(
@@ -18,6 +20,10 @@ class _FakeClient extends AppsScriptPlatformClient {
     bool authenticated = true,
   }) async {
     calls.add((action: action, params: params));
+    if (callOverride != null) {
+      final overridden = await callOverride!(action, params);
+      if (overridden.isNotEmpty) return overridden;
+    }
     switch (action) {
       case 'farmfinder.config':
         return {
@@ -287,5 +293,141 @@ void main() {
     expect((diagCall.params?['keys'] as List), containsAll(['groq', 'tavily', 'duckduckgo', 'searxng']));
     await tester.scrollUntilVisible(find.text('Gemini API · 정상'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('Gemini API · 정상'), findsOneWidget);
+  });
+
+  testWidgets('Stage 2 can be queued while Stage 1 is running and completed results can be switched from queue card', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final discCompleter = Completer<Map<String, dynamic>>();
+    final traceCompleter = Completer<Map<String, dynamic>>();
+
+    final client = _FakeClient()
+      ..token = 'a' * 64
+      ..callOverride = (action, params) {
+        if (action == 'farmfinder.discover') return discCompleter.future;
+        if (action == 'farmfinder.trace') return traceCompleter.future;
+        return Future.value({});
+      };
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FarmFinderPage(
+          client: client,
+          onAuthError: (_) async {},
+          canWrite: true,
+          canManage: true,
+          queueCooldown: Duration.zero,
+          queueSkipCooldown: Duration.zero,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 1단계 검색 시작 (진행 중 상태 유지)
+    await tester.enterText(find.byKey(const Key('ff-region')), '충남 천안');
+    await tester.enterText(find.byKey(const Key('ff-crop')), '오이');
+    await tester.tap(find.byKey(const Key('ff-discover-btn')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('ff-live-progress')), findsOneWidget);
+    expect(find.text('1단계 대기열에 추가'), findsOneWidget);
+
+    // 1단계 실행 중에 2단계 탭으로 이동해 2단계 검색을 대기열에 추가
+    await tester.tap(find.byKey(const Key('farmfinder-stage-trace')));
+    await tester.pump();
+    expect(find.text('2단계 대기열에 추가'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('ff-trace-farm')), '손동진');
+    await tester.enterText(find.byKey(const Key('ff-trace-region')), '충남 천안');
+    await tester.enterText(find.byKey(const Key('ff-trace-crop')), '오이');
+    await tester.ensureVisible(find.byKey(const Key('ff-trace-btn')));
+    await tester.tap(find.byKey(const Key('ff-trace-btn')));
+    await tester.pump();
+
+    // 공용 대기열 카드가 표시되고 2단계 요청은 아직 호출되지 않음(순차 대기)
+    expect(find.byKey(const Key('ff-queue-card')), findsOneWidget);
+    expect(find.byKey(const Key('ff-queue-item-0')), findsOneWidget);
+    expect(find.byKey(const Key('ff-queue-item-1')), findsOneWidget);
+    expect(client.calls.where((c) => c.action == 'farmfinder.trace'), isEmpty);
+
+    // 1단계 완료 -> 이어서 2단계가 자동 시작되어야 함
+    discCompleter.complete({
+      'modeUsed': 'eco',
+      'region': '충남 천안',
+      'cropItem': '오이',
+      'overviewSummary': '천안 오이 1단계 완료',
+      'leaders': [
+        {
+          'leaderType': '영농조합법인',
+          'cropGroupName': '아우내영농조합법인',
+          'farmName': '',
+          'representative': '이규학',
+          'cropItem': '오이',
+          'subRegion': '천안시 동남구 병천면',
+          'scaleOrBadge': 'GAP 인증',
+          'summary': '천안 동남구 오이 주산 조직',
+          'phone': '',
+          'sourceTitle': '지역 농가 정보',
+          'sourceUrl': 'https://example.com/cheonan',
+          'sourceType': '공공',
+        },
+      ],
+      'traceSteps': [],
+      'fromCache': false,
+      'usageSummary': {'geminiCalls': 1, 'externalCalls': 2, 'model': 'gemini-2.5-flash'},
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(client.calls.where((c) => c.action == 'farmfinder.trace').length, 1);
+
+    // 2단계 완료
+    traceCompleter.complete({
+      'modeUsed': 'eco',
+      'inputSummary': '손동진 · 오이',
+      'summary': '손동진 2단계 완료',
+      'candidates': [
+        {
+          'cropGroupName': '아우내영농조합법인',
+          'farmName': '손동진',
+          'representative': '이규학',
+          'cropItem': '오이',
+          'roadAddress': '충청남도 천안시 동남구 병천면 탑원1길 10',
+          'jibunAddress': '충청남도 천안시 동남구 병천면 탑원리 10',
+          'postalCode': '31249',
+          'phone': '041-555-0101',
+          'verificationStatus': '확정',
+          'confidenceScore': 92,
+          'reasoningSummary': 'GAP·도로명주소 검증 일치',
+          'sourceUrls': ['https://example.com/cheonan'],
+        },
+      ],
+      'verifiedAddresses': [],
+      'traceSteps': [],
+      'fromCache': false,
+      'usageSummary': {'geminiCalls': 1, 'externalCalls': 3, 'model': 'gemini-2.5-flash'},
+    });
+    await tester.pumpAndSettle();
+
+    // 현재 2단계 화면이므로 2단계 결과가 표시됨
+    expect(find.text('손동진 2단계 완료'), findsOneWidget);
+    expect(find.text('충청남도 천안시 동남구 병천면 탑원1길 10'), findsOneWidget);
+
+    // 대기열에서 1단계 완료 항목을 탭하면 1단계 결과 화면으로 전환
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-0')));
+    await tester.tap(find.byKey(const Key('ff-queue-item-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('천안 오이 1단계 완료'), findsOneWidget);
+    expect(find.text('아우내영농조합법인'), findsOneWidget);
+
+    // 다시 대기열에서 2단계 완료 항목을 탭하면 2단계 결과 화면으로 복귀
+    await tester.ensureVisible(find.byKey(const Key('ff-queue-item-1')));
+    await tester.tap(find.byKey(const Key('ff-queue-item-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('손동진 2단계 완료'), findsOneWidget);
+    expect(find.text('충청남도 천안시 동남구 병천면 탑원1길 10'), findsOneWidget);
   });
 }

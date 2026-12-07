@@ -111,7 +111,7 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
     setState(() {
       _config = cfg;
       _modelCtrl.text = (cfg['geminiModel'] as String?) ?? 'gemini-4-hydrogen';
-      _groqModelCtrl.text = (cfg['groqModel'] as String?) ?? 'llama-3.3-70b-versatile';
+      _groqModelCtrl.text = (cfg['groqModel'] as String?) ?? 'openai/gpt-oss-20b';
       _sheetIdCtrl.text = (cfg['googleSheetId'] as String?) ?? '';
       _sheetTabCtrl.text = (cfg['googleSheetTab'] as String?) ?? '탐색결과';
       _discoverKeywordsCtrl.text = (cfg['discoverKeywords'] as String?) ?? '작목반 대표 농가';
@@ -345,8 +345,8 @@ class _FarmFinderSettingsPageState extends State<FarmFinderSettingsPage> {
                   key: const Key('ff-setting-groq-model'),
                   controller: _groqModelCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Groq 보조 모델 (예: llama-3.3-70b-versatile)',
-                    hintText: 'llama-3.3-70b-versatile',
+                    labelText: 'Groq 보조 모델 (예: openai/gpt-oss-20b)',
+                    hintText: 'openai/gpt-oss-20b',
                   ),
                 ),
                 const SizedBox(height: 10),

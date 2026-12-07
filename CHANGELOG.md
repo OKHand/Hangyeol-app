@@ -9,6 +9,15 @@
 
 ---
 
+## 2026-12-07 · Antigravity · 농가 찾기 검색 대기열 1단계(1·2단계 순차 큐) 및 Groq 기본 모델(openai/gpt-oss-20b) 반영
+
+- 요청: 1차·2차 검색 실행 중에도 다른 1차·2차 검색을 대기열에 쌓아 여러 농가·단체를 차례로 조회할 수 있는 순차 대기열 1단계와 Groq 기본 모델 변경(`openai/gpt-oss-20b`)을 반영.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_queue.dart`: `FarmFinderJobType`, `FarmFinderJobStatus`, `FarmFinderQueueItem`, `FarmFinderQueueController` 신설 (1·2단계 혼합 FIFO 순차 실행, `skipCurrent` 즉시 건너뛰기, `retryItem` 새 `jobId` 재시도, `removeItem`/`clearFinished`, 인증 만료 시 잔여 대기열 중단, `farmfinder.progress` 폴링 시 단계 펼침 유지).
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`: 중복 타이머·실행 상태를 `FarmFinderQueueController`로 통합, 실행 중에도 `1단계 대기열에 추가`/`2단계 대기열에 추가` 유지, 상단 공용 대기열 카드(`ff-queue-card`) 및 완료 항목 클릭 결과 전환 추가.
+  - `apps/flutter_shell/lib/src/serverless/farm_finder_settings.dart`: Groq 보조 모델 기본값·라벨·힌트를 `openai/gpt-oss-20b`로 변경.
+  - `apps/flutter_shell/test/farm_finder_queue_test.dart`, `apps/flutter_shell/test/farm_finder_test.dart`: 큐 단위 테스트 6종 및 1→2단계 대기열·결과 전환 위젯 통합 테스트 추가.
+
 ## 2026-12-06 · Antigravity · 농가 찾기 시간 초과·연결 끊김 시 수집된 부분/완료 결과 자동 복구 표시
 
 - 요청: 검색 중 시간 초과로 연결이 끊겨도 오류 화면 대신 지금까지 수집된 결과를 표시하도록 개선.

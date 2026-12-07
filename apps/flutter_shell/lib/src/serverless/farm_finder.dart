@@ -1,19 +1,11 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
+import 'farm_finder_queue.dart';
 import 'farm_finder_settings.dart';
-
-class _LiveSearchStep {
-  _LiveSearchStep({required this.title, required this.detail});
-  final String title;
-  final String detail;
-  int durationMs = 0;
-  bool expanded = false;
-}
 
 class FarmFinderPage extends StatefulWidget {
   const FarmFinderPage({
@@ -22,12 +14,16 @@ class FarmFinderPage extends StatefulWidget {
     required this.onAuthError,
     required this.canWrite,
     required this.canManage,
+    this.queueCooldown = const Duration(milliseconds: 1200),
+    this.queueSkipCooldown = const Duration(milliseconds: 2500),
   });
 
   final AppsScriptPlatformClient client;
   final Future<void> Function(Object) onAuthError;
   final bool canWrite;
   final bool canManage;
+  final Duration queueCooldown;
+  final Duration queueSkipCooldown;
 
   @override
   State<FarmFinderPage> createState() => _FarmFinderPageState();
@@ -82,7 +78,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _hintCtrl = TextEditingController();
   int _discSearchCount = 4;
   bool _discForceRefresh = false;
-  bool _discBusy = false;
   Map<String, dynamic>? _discResult;
   String _leaderFilter = '전체';
   final Map<int, TextEditingController> _leaderMemoCtrls = {};
@@ -99,7 +94,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   final _traceUrlCtrl = TextEditingController();
   int _traceSearchCount = 4;
   bool _traceForceRefresh = false;
-  bool _traceBusy = false;
   Map<String, dynamic>? _traceResult;
   final List<_TraceCandidateDraft> _traceDrafts = [];
 
@@ -107,54 +101,44 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   Map<String, dynamic>? _config;
   String _error = '';
 
-  Timer? _discTimer;
-  Timer? _discPollTimer;
-  bool _discPolling = false;
-  bool _discUseServerProgress = false;
-  int _discRequestId = 0;
-  DateTime? _discStartedAt;
-  List<_LiveSearchStep> _discLiveSteps = [];
-  int _discActiveStep = 0;
-  int _discElapsedMs = 0;
-  int _discStepStartMs = 0;
-
-  Timer? _traceTimer;
-  Timer? _tracePollTimer;
-  bool _tracePolling = false;
-  bool _traceUseServerProgress = false;
-  int _traceRequestId = 0;
-  DateTime? _traceStartedAt;
-  List<_LiveSearchStep> _traceLiveSteps = [];
-  int _traceActiveStep = 0;
-  int _traceElapsedMs = 0;
-  int _traceStepStartMs = 0;
-
-  bool _pausedWhileBusy = false;
+  late final FarmFinderQueueController _queue;
+  bool _queueExpanded = true;
+  String? _selectedDiscJobId;
+  String? _selectedTraceJobId;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _queue = FarmFinderQueueController(
+      client: widget.client,
+      onAuthError: widget.onAuthError,
+      onItemCompleted: _onQueueItemCompleted,
+      onItemFailed: _onQueueItemFailed,
+      cooldown: widget.queueCooldown,
+      skipCooldown: widget.queueSkipCooldown,
+    )..addListener(_onQueueChanged);
     _loadConfig();
+  }
+
+  void _onQueueChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      if (_discBusy || _traceBusy) _pausedWhileBusy = true;
+      _queue.markPausedWhileBusy();
     } else if (state == AppLifecycleState.resumed) {
-      if (_discBusy) _syncDiscElapsed();
-      if (_traceBusy) _syncTraceElapsed();
+      _queue.syncElapsed();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _discTimer?.cancel();
-    _discPollTimer?.cancel();
-    _traceTimer?.cancel();
-    _tracePollTimer?.cancel();
+    _queue.removeListener(_onQueueChanged);
+    _queue.dispose();
     _regionCtrl.dispose();
     _cropCtrl.dispose();
     _hintCtrl.dispose();
@@ -174,241 +158,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     super.dispose();
   }
 
-  String _formatDuration(int ms) {
-    if (ms < 1000) {
-      final tenths = (ms / 100).floor().clamp(1, 9);
-      return '0.$tenths초';
-    }
-    return '${ms ~/ 1000}초';
-  }
+  String _formatDuration(int ms) => formatFarmFinderDuration(ms);
 
-  static const _discThresholds = [0, 700, 2800, 4800];
-  static const _traceThresholds = [0, 800, 2400, 4200, 6500];
-
-  List<_LiveSearchStep> _buildServerSteps(
-    Map<String, dynamic> prog,
-    int totalElapsedMs, {
-    List<_LiveSearchStep> previous = const [],
-  }) {
-    final rawSteps = prog['steps'] as List? ?? const [];
-    final out = <_LiveSearchStep>[];
-    var usedMs = 0;
-    for (final raw in rawSteps) {
-      if (raw is! Map) continue;
-      final title = '${raw['toolLabel'] ?? raw['toolName'] ?? ''}'.trim();
-      final q = '${raw['querySummary'] ?? ''}'.trim();
-      final f = '${raw['findingsSummary'] ?? ''}'.trim();
-      final dMs = raw['durationMs'] is num ? (raw['durationMs'] as num).toInt() : 0;
-      usedMs += dMs;
-      final detail = [
-        if (q.isNotEmpty) '질의: $q',
-        if (f.isNotEmpty) '결과: $f',
-      ].join('\n');
-      final resolvedTitle = title.isEmpty ? '단계 ${out.length + 1}' : title;
-      final st = _LiveSearchStep(title: resolvedTitle, detail: detail);
-      st.durationMs = dMs;
-      final idx = out.length;
-      st.expanded = (idx < previous.length && previous[idx].title == resolvedTitle)
-          ? previous[idx].expanded
-          : false;
-      out.add(st);
-    }
-    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
-    final activeDetail = '${prog['activeDetail'] ?? ''}'.trim();
-    if (activeLabel.isNotEmpty) {
-      final active = _LiveSearchStep(title: activeLabel, detail: activeDetail.isEmpty ? '진행 중…' : activeDetail);
-      active.durationMs = (totalElapsedMs - usedMs).clamp(0, 600000);
-      final idx = out.length;
-      active.expanded = (idx < previous.length && previous[idx].title == activeLabel)
-          ? previous[idx].expanded
-          : true;
-      out.add(active);
-    }
-    return out;
-  }
-
-  Future<void> _pollServerProgress({
-    required String jobId,
-    required bool isDiscover,
-    required int reqId,
-  }) async {
-    if (!mounted) return;
-    if (isDiscover) {
-      if (!_discBusy || reqId != _discRequestId || _discPolling) return;
-      _discPolling = true;
-    } else {
-      if (!_traceBusy || reqId != _traceRequestId || _tracePolling) return;
-      _tracePolling = true;
-    }
-    try {
-      final prog = await widget.client.call('farmfinder.progress', params: {'jobId': jobId});
-      if (!mounted) return;
-      if (isDiscover && (!_discBusy || reqId != _discRequestId)) return;
-      if (!isDiscover && (!_traceBusy || reqId != _traceRequestId)) return;
-      final status = '${prog['status'] ?? ''}';
-      if (status != 'running' && status != 'done') return;
-      final elapsed = isDiscover ? _discElapsedMs : _traceElapsedMs;
-      final prevSteps = isDiscover ? _discLiveSteps : _traceLiveSteps;
-      final steps = _buildServerSteps(prog, elapsed, previous: prevSteps);
-      if (steps.isEmpty) return;
-      setState(() {
-        if (isDiscover) {
-          _discUseServerProgress = true;
-          _discLiveSteps = steps;
-          _discActiveStep = steps.length - 1;
-        } else {
-          _traceUseServerProgress = true;
-          _traceLiveSteps = steps;
-          _traceActiveStep = steps.length - 1;
-        }
-      });
-    } catch (_) {
-      // 폴링 실패 시 기존 추정 타이머 표시를 유지
-    } finally {
-      if (isDiscover) {
-        _discPolling = false;
-      } else {
-        _tracePolling = false;
-      }
-    }
-  }
-
-  void _syncDiscElapsed() {
-    if (!mounted || !_discBusy || _discStartedAt == null || _discLiveSteps.isEmpty) return;
-    final prevTotal = _formatDuration(_discElapsedMs);
-    final prevStep = _formatDuration(_discLiveSteps[_discActiveStep].durationMs);
-    final prevActive = _discActiveStep;
-    _discElapsedMs = DateTime.now().difference(_discStartedAt!).inMilliseconds.clamp(0, 600000);
-    if (_discUseServerProgress) {
-      var doneMs = 0;
-      for (var i = 0; i < _discActiveStep; i++) {
-        doneMs += _discLiveSteps[i].durationMs;
-      }
-      _discLiveSteps[_discActiveStep].durationMs = (_discElapsedMs - doneMs).clamp(0, 600000);
-      if (_formatDuration(_discElapsedMs) != prevTotal ||
-          _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
-        setState(() {});
-      }
-      return;
-    }
-    var nextActive = _discActiveStep;
-    while (nextActive + 1 < _discThresholds.length && _discElapsedMs >= _discThresholds[nextActive + 1]) {
-      _discLiveSteps[nextActive].durationMs = (_discThresholds[nextActive + 1] - _discStepStartMs).clamp(0, 600000);
-      _discLiveSteps[nextActive].expanded = false;
-      nextActive++;
-      _discStepStartMs = _discThresholds[nextActive];
-      _discLiveSteps[nextActive].expanded = true;
-    }
-    _discActiveStep = nextActive;
-    _discLiveSteps[_discActiveStep].durationMs = (_discElapsedMs - _discStepStartMs).clamp(0, 600000);
-    if (nextActive != prevActive ||
-        _formatDuration(_discElapsedMs) != prevTotal ||
-        _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
-      setState(() {});
-    }
-  }
-
-  void _startDiscProgress(String region, String crop, String jobId, int reqId) {
-    _discTimer?.cancel();
-    _discPollTimer?.cancel();
-    _discPolling = false;
-    _discUseServerProgress = false;
-    final steps = [
-      _LiveSearchStep(title: '검색 조건 · 키워드 준비', detail: '$region · $crop · 최대 $_discSearchCount회 검색'),
-      _LiveSearchStep(title: '웹 · 뉴스 검색', detail: 'Google 뉴스 RSS · Tavily · 네이버 등 최대 $_discSearchCount회 탐색 중'),
-      _LiveSearchStep(title: 'GAP 공식 인증 대조', detail: '국립농산물품질관리원 GAP 인증 조직·품목 조회 중'),
-      _LiveSearchStep(title: 'AI 분석 · 대표 조직 정리', detail: '수집된 근거를 중복 없이 대표 조직·농가로 정리 중'),
-    ];
-    steps[0].expanded = true;
-    _discLiveSteps = steps;
-    _discActiveStep = 0;
-    _discElapsedMs = 0;
-    _discStepStartMs = 0;
-    _discStartedAt = DateTime.now();
-    _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncDiscElapsed());
-    _discPollTimer = Timer.periodic(
-      const Duration(milliseconds: 1200),
-      (_) => _pollServerProgress(jobId: jobId, isDiscover: true, reqId: reqId),
-    );
-  }
-
-  void _stopDiscProgress() {
-    _discTimer?.cancel();
-    _discTimer = null;
-    _discPollTimer?.cancel();
-    _discPollTimer = null;
-    _discPolling = false;
-    _discStartedAt = null;
-  }
-
-  void _syncTraceElapsed() {
-    if (!mounted || !_traceBusy || _traceStartedAt == null || _traceLiveSteps.isEmpty) return;
-    final prevTotal = _formatDuration(_traceElapsedMs);
-    final prevStep = _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs);
-    final prevActive = _traceActiveStep;
-    _traceElapsedMs = DateTime.now().difference(_traceStartedAt!).inMilliseconds.clamp(0, 600000);
-    if (_traceUseServerProgress) {
-      var doneMs = 0;
-      for (var i = 0; i < _traceActiveStep; i++) {
-        doneMs += _traceLiveSteps[i].durationMs;
-      }
-      _traceLiveSteps[_traceActiveStep].durationMs = (_traceElapsedMs - doneMs).clamp(0, 600000);
-      if (_formatDuration(_traceElapsedMs) != prevTotal ||
-          _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
-        setState(() {});
-      }
-      return;
-    }
-    var nextActive = _traceActiveStep;
-    while (nextActive + 1 < _traceThresholds.length && _traceElapsedMs >= _traceThresholds[nextActive + 1]) {
-      _traceLiveSteps[nextActive].durationMs = (_traceThresholds[nextActive + 1] - _traceStepStartMs).clamp(0, 600000);
-      _traceLiveSteps[nextActive].expanded = false;
-      nextActive++;
-      _traceStepStartMs = _traceThresholds[nextActive];
-      _traceLiveSteps[nextActive].expanded = true;
-    }
-    _traceActiveStep = nextActive;
-    _traceLiveSteps[_traceActiveStep].durationMs = (_traceElapsedMs - _traceStepStartMs).clamp(0, 600000);
-    if (nextActive != prevActive ||
-        _formatDuration(_traceElapsedMs) != prevTotal ||
-        _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
-      setState(() {});
-    }
-  }
-
-  void _startTraceProgress(String target, String jobId, int reqId) {
-    _traceTimer?.cancel();
-    _tracePollTimer?.cancel();
-    _tracePolling = false;
-    _traceUseServerProgress = false;
-    final steps = [
-      _LiveSearchStep(title: '추적 대상 · GAP 공식 대조', detail: '$target · 최대 $_traceSearchCount회 검색'),
-      _LiveSearchStep(title: '웹 · 뉴스 · 네이버 추적', detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중'),
-      _LiveSearchStep(title: '웹페이지 본문 추출 · 단서 수집', detail: '수집된 URL 본문에서 대표자·법인·주소 단서 추출 중'),
-      _LiveSearchStep(title: '꼬리물기 재검색 · 주소 검증', detail: '부족한 주소·연락처를 새 단서로 재검색 및 도로명 API 검증 중'),
-      _LiveSearchStep(title: 'AI 교차 검증 · 후보 정리', detail: '공공기관 주소 제외 및 최종 후보 정리 중'),
-    ];
-    steps[0].expanded = true;
-    _traceLiveSteps = steps;
-    _traceActiveStep = 0;
-    _traceElapsedMs = 0;
-    _traceStepStartMs = 0;
-    _traceStartedAt = DateTime.now();
-    _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncTraceElapsed());
-    _tracePollTimer = Timer.periodic(
-      const Duration(milliseconds: 1200),
-      (_) => _pollServerProgress(jobId: jobId, isDiscover: false, reqId: reqId),
-    );
-  }
-
-  void _stopTraceProgress() {
-    _traceTimer?.cancel();
-    _traceTimer = null;
-    _tracePollTimer?.cancel();
-    _tracePollTimer = null;
-    _tracePolling = false;
-    _traceStartedAt = null;
-  }
 
   void _clearLeaderMemos() {
     for (final c in _leaderMemoCtrls.values) {
@@ -445,127 +196,132 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  void _cancelDiscover() {
-    if (!_discBusy) return;
-    _discRequestId++;
-    _stopDiscProgress();
+  void _applyDiscoverResult(FarmFinderQueueItem item) {
+    final res = item.result;
+    if (res == null || !mounted) return;
+    _clearLeaderMemos();
     setState(() {
-      _discBusy = false;
+      _discResult = res;
+      _selectedDiscJobId = item.id;
+      _leaderFilter = '전체';
       _error = '';
     });
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('대표 조직 탐색을 중단했습니다.')));
   }
 
-  void _cancelTrace() {
-    if (!_traceBusy) return;
-    _traceRequestId++;
-    _stopTraceProgress();
+  void _applyTraceResult(FarmFinderQueueItem item) {
+    final res = item.result;
+    if (res == null || !mounted) return;
+    _clearTraceDrafts();
+    final list = res['candidates'] as List? ?? [];
+    for (final raw in list) {
+      _traceDrafts.add(_TraceCandidateDraft(Map<String, dynamic>.from(raw as Map)));
+    }
     setState(() {
-      _traceBusy = false;
+      _traceResult = res;
+      _selectedTraceJobId = item.id;
       _error = '';
     });
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('주소·연락처 추적을 중단했습니다.')));
   }
 
-  Future<Map<String, dynamic>> _callWithResumeRetry(
-    String action,
-    Map<String, dynamic> params,
-    int Function() currentReqId,
-    int myReqId,
-  ) async {
-    _pausedWhileBusy = false;
-    try {
-      return await widget.client.call(action, params: params);
-    } on PlatformAuthFailure catch (e) {
-      if (e.code == 'CONNECTION_FAILED' && mounted && myReqId == currentReqId()) {
-        final jobId = '${params['jobId'] ?? ''}'.trim();
-        if (jobId.isNotEmpty) {
-          Map<String, dynamic>? partial;
-          for (var attempt = 0; attempt < 2; attempt++) {
-            try {
-              final prog = await widget.client.call(
-                'farmfinder.progress',
-                params: {'jobId': jobId, 'includeResult': true},
-              );
-              if (!mounted || myReqId != currentReqId()) rethrow;
-              if (prog['finalResult'] is Map) {
-                return Map<String, dynamic>.from(prog['finalResult'] as Map);
-              }
-              if (prog['partialResult'] is Map) {
-                partial = Map<String, dynamic>.from(prog['partialResult'] as Map);
-              }
-              if (prog['status'] == 'running' && attempt == 0) {
-                await Future<void>.delayed(const Duration(seconds: 2));
-                continue;
-              }
-            } catch (_) {
-              break;
-            }
-          }
-          if (partial != null) return partial;
-        }
-        if (_pausedWhileBusy) {
-          _pausedWhileBusy = false;
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-          if (!mounted || myReqId != currentReqId()) rethrow;
-          // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
-          final retryParams = Map<String, dynamic>.from(params)..['forceRefresh'] = false;
-          return await widget.client.call(action, params: retryParams);
-        }
-      }
-      rethrow;
+  void _openQueueItemResult(FarmFinderQueueItem item) {
+    if (item.result == null || !mounted) return;
+    setState(() {
+      _stage = item.type == FarmFinderJobType.discover ? 0 : 1;
+    });
+    if (item.type == FarmFinderJobType.discover) {
+      _applyDiscoverResult(item);
+    } else {
+      _applyTraceResult(item);
     }
   }
 
-  Future<void> _runDiscover() async {
-    if (!widget.canWrite || _discBusy) return;
+  void _onQueueItemCompleted(FarmFinderQueueItem item, bool wasFollowed) {
+    if (!mounted || item.result == null) return;
+    if (item.type == FarmFinderJobType.discover) {
+      if (wasFollowed || _discResult == null) {
+        _applyDiscoverResult(item);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('완료: ${item.title}'),
+            action: SnackBarAction(
+              label: '보기',
+              onPressed: () => _openQueueItemResult(item),
+            ),
+          ),
+        );
+      }
+    } else {
+      if (wasFollowed || _traceResult == null) {
+        _applyTraceResult(item);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('완료: ${item.title}'),
+            action: SnackBarAction(
+              label: '보기',
+              onPressed: () => _openQueueItemResult(item),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  void _onQueueItemFailed(FarmFinderQueueItem item, Object error) {
+    if (!mounted) return;
+    if (item.id == _queue.followJobId || !_queue.isBusy) {
+      setState(() => _error = item.errorMessage);
+    }
+  }
+
+  void _skipCurrentJob() {
+    final running = _queue.runningItem;
+    if (running == null) return;
+    final label = running.type == FarmFinderJobType.discover
+        ? '대표 조직 탐색'
+        : '주소·연락처 추적';
+    if (!_queue.skipCurrent()) return;
+    setState(() => _error = '');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$label(${running.title})을 중단했습니다.')),
+    );
+  }
+
+  void _enqueueDiscover() {
+    if (!widget.canWrite) return;
     final region = _regionCtrl.text.trim();
     final crop = _cropCtrl.text.trim();
     if (region.isEmpty || crop.isEmpty) {
       setState(() => _error = '지역과 품목을 모두 입력해 주세요.');
       return;
     }
-    final reqId = ++_discRequestId;
-    final jobId = 'd_${DateTime.now().millisecondsSinceEpoch}_$reqId';
-    setState(() {
-      _discBusy = true;
-      _discResult = null;
-      _error = '';
-      _startDiscProgress(region, crop, jobId, reqId);
-    });
-    try {
-      final res = await _callWithResumeRetry(
-        'farmfinder.discover',
-        {
-          'region': region,
-          'cropItem': crop,
-          'focusHint': _hintCtrl.text.trim(),
-          'searchCount': _discSearchCount,
-          'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
-          'forceRefresh': _discForceRefresh,
-          'jobId': jobId,
-        },
-        () => _discRequestId,
-        reqId,
+    final wasBusy = _queue.isBusy;
+    final title = '$region · $crop';
+    setState(() => _error = '');
+    _queue.enqueue(
+      type: FarmFinderJobType.discover,
+      title: title,
+      params: {
+        'region': region,
+        'cropItem': crop,
+        'focusHint': _hintCtrl.text.trim(),
+        'searchCount': _discSearchCount,
+        'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
+        'forceRefresh': _discForceRefresh,
+      },
+    );
+    if (wasBusy && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('대기열에 추가했습니다: $title (대기 ${_queue.queuedCount}건)'),
+        ),
       );
-      if (!mounted || reqId != _discRequestId) return;
-      _clearLeaderMemos();
-      setState(() {
-        _discResult = res;
-        _leaderFilter = '전체';
-      });
-    } catch (e) {
-      if (reqId == _discRequestId) await _fail(e);
-    } finally {
-      if (reqId == _discRequestId) {
-        _stopDiscProgress();
-        if (mounted) setState(() => _discBusy = false);
-      }
     }
   }
 
-  Future<void> _runTrace() async {
-    if (!widget.canWrite || _traceBusy) return;
+  void _enqueueTrace() {
+    if (!widget.canWrite) return;
     final grp = _traceGroupCtrl.text.trim();
     final farm = _traceFarmCtrl.text.trim();
     final rep = _traceRepCtrl.text.trim();
@@ -573,48 +329,31 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       setState(() => _error = '작목반명, 농가명, 대표자 중 하나 이상 입력해 주세요.');
       return;
     }
-    final targetLabel = [grp, farm, rep].where((s) => s.isNotEmpty).join(' · ');
-    final reqId = ++_traceRequestId;
-    final jobId = 't_${DateTime.now().millisecondsSinceEpoch}_$reqId';
-    setState(() {
-      _traceBusy = true;
-      _traceResult = null;
-      _error = '';
-      _startTraceProgress(targetLabel, jobId, reqId);
-    });
-    try {
-      final res = await _callWithResumeRetry(
-        'farmfinder.trace',
-        {
-          'cropGroupName': grp,
-          'farmName': farm,
-          'representative': rep,
-          'region': _traceRegionCtrl.text.trim(),
-          'cropItem': _traceCropCtrl.text.trim(),
-          'extraClues': _traceCluesCtrl.text.trim(),
-          'sourceUrl': _traceUrlCtrl.text.trim(),
-          'searchCount': _traceSearchCount,
-          'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
-          'forceRefresh': _traceForceRefresh,
-          'jobId': jobId,
-        },
-        () => _traceRequestId,
-        reqId,
+    final wasBusy = _queue.isBusy;
+    final title = [farm, grp, rep].where((s) => s.isNotEmpty).join(' · ');
+    setState(() => _error = '');
+    _queue.enqueue(
+      type: FarmFinderJobType.trace,
+      title: title,
+      params: {
+        'cropGroupName': grp,
+        'farmName': farm,
+        'representative': rep,
+        'region': _traceRegionCtrl.text.trim(),
+        'cropItem': _traceCropCtrl.text.trim(),
+        'extraClues': _traceCluesCtrl.text.trim(),
+        'sourceUrl': _traceUrlCtrl.text.trim(),
+        'searchCount': _traceSearchCount,
+        'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
+        'forceRefresh': _traceForceRefresh,
+      },
+    );
+    if (wasBusy && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('대기열에 추가했습니다: $title (대기 ${_queue.queuedCount}건)'),
+        ),
       );
-      if (!mounted || reqId != _traceRequestId) return;
-      _clearTraceDrafts();
-      final list = res['candidates'] as List? ?? [];
-      for (final raw in list) {
-        _traceDrafts.add(_TraceCandidateDraft(Map<String, dynamic>.from(raw as Map)));
-      }
-      setState(() => _traceResult = res);
-    } catch (e) {
-      if (reqId == _traceRequestId) await _fail(e);
-    } finally {
-      if (reqId == _traceRequestId) {
-        _stopTraceProgress();
-        if (mounted) setState(() => _traceBusy = false);
-      }
     }
   }
 
@@ -837,12 +576,267 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     );
   }
 
+  Widget _buildQueueItemTile(FarmFinderQueueItem item, int index) {
+    final isOpen = item.status == FarmFinderJobStatus.done &&
+        ((_stage == 0 && item.type == FarmFinderJobType.discover && item.id == _selectedDiscJobId) ||
+            (_stage == 1 && item.type == FarmFinderJobType.trace && item.id == _selectedTraceJobId));
+
+    Widget leadingIcon;
+    switch (item.status) {
+      case FarmFinderJobStatus.queued:
+        leadingIcon = const Icon(Icons.schedule, size: 16, color: kHangyeolMuted);
+      case FarmFinderJobStatus.running:
+        leadingIcon = const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        );
+      case FarmFinderJobStatus.done:
+        leadingIcon = const Icon(Icons.check_circle, size: 16, color: kHangyeolPrimary);
+      case FarmFinderJobStatus.error:
+        leadingIcon = Icon(Icons.error_outline, size: 16, color: Colors.red.shade700);
+      case FarmFinderJobStatus.cancelled:
+        leadingIcon = const Icon(Icons.cancel_outlined, size: 16, color: kHangyeolMuted);
+    }
+
+    String subtitle;
+    switch (item.status) {
+      case FarmFinderJobStatus.queued:
+        subtitle = '대기 중 · ${item.searchCount}회 검색';
+      case FarmFinderJobStatus.running:
+        subtitle = '진행 중 · ${_formatDuration(_queue.elapsedMs)}';
+      case FarmFinderJobStatus.done:
+        subtitle = '완료 · ${_formatDuration(item.elapsedMs)}';
+      case FarmFinderJobStatus.error:
+        subtitle = item.errorMessage.isNotEmpty ? '실패 · ${item.errorMessage}' : '실패';
+      case FarmFinderJobStatus.cancelled:
+        subtitle = '중단됨 · ${_formatDuration(item.elapsedMs)}';
+    }
+
+    final stageBg = item.type == FarmFinderJobType.discover
+        ? kHangyeolTint
+        : const Color(0xffe8eef5);
+    final stageFg = item.type == FarmFinderJobType.discover
+        ? kHangyeolPrimary
+        : const Color(0xff1e4b7a);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: isOpen ? kHangyeolTint : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: isOpen ? kHangyeolPrimary : kHangyeolBorder,
+            width: isOpen ? 1.2 : 0.8,
+          ),
+        ),
+        child: InkWell(
+          key: Key('ff-queue-item-$index'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: item.status == FarmFinderJobStatus.done
+              ? () => _openQueueItemResult(item)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Row(
+              children: [
+                leadingIcon,
+                const SizedBox(width: 8),
+                _badge(item.stageLabel, bg: stageBg, fg: stageFg),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: isOpen || item.status == FarmFinderJobStatus.running
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: kHangyeolInk,
+                              ),
+                            ),
+                          ),
+                          if (isOpen) ...[
+                            const SizedBox(width: 6),
+                            _badge('열림', bg: kHangyeolPrimary, fg: Colors.white),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: item.status == FarmFinderJobStatus.error
+                              ? Colors.red.shade700
+                              : kHangyeolMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (item.status == FarmFinderJobStatus.queued)
+                  IconButton(
+                    key: Key('ff-queue-remove-$index'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '대기 취소',
+                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    onPressed: () => _queue.removeItem(item.id),
+                  )
+                else if (item.status == FarmFinderJobStatus.running)
+                  TextButton(
+                    key: Key('ff-queue-skip-$index'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _skipCurrentJob,
+                    child: const Text(
+                      '건너뛰기',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  )
+                else if (item.status == FarmFinderJobStatus.error ||
+                    item.status == FarmFinderJobStatus.cancelled) ...[
+                  IconButton(
+                    key: Key('ff-queue-retry-$index'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '다시 시도',
+                    icon: const Icon(Icons.refresh, size: 17, color: kHangyeolPrimary),
+                    onPressed: () => _queue.retryItem(item.id),
+                  ),
+                  IconButton(
+                    key: Key('ff-queue-remove-$index'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '목록에서 제거',
+                    icon: const Icon(Icons.close, size: 17, color: kHangyeolMuted),
+                    onPressed: () => _queue.removeItem(item.id),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQueueSection() {
+    final items = _queue.items;
+    if (items.isEmpty) return const SizedBox.shrink();
+    final running = _queue.runningItem;
+    final showQueueCard = items.length > 1 || running == null;
+
+    final cancelledCount =
+        items.where((it) => it.status == FarmFinderJobStatus.cancelled).length;
+    final summaryParts = <String>[
+      if (running != null) '진행 1',
+      if (_queue.queuedCount > 0) '대기 ${_queue.queuedCount}',
+      if (_queue.doneCount > 0) '완료 ${_queue.doneCount}',
+      if (_queue.failedCount > 0) '실패 ${_queue.failedCount}',
+      if (cancelledCount > 0) '중단 $cancelledCount',
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showQueueCard)
+          Card(
+            key: const Key('ff-queue-card'),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.playlist_play, size: 18, color: kHangyeolPrimary),
+                      const SizedBox(width: 6),
+                      const Text(
+                        '검색 대기열',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          summaryParts.join(' · '),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                        ),
+                      ),
+                      if (_queue.finishedCount > 0)
+                        TextButton(
+                          key: const Key('ff-queue-clear-done'),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: const Size(0, 28),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _queue.clearFinished,
+                          child: const Text('완료 정리', style: TextStyle(fontSize: 12)),
+                        ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        padding: EdgeInsets.zero,
+                        tooltip: _queueExpanded ? '대기열 접기' : '대기열 펼치기',
+                        onPressed: () => setState(() => _queueExpanded = !_queueExpanded),
+                        icon: Icon(
+                          _queueExpanded ? Icons.expand_less : Icons.expand_more,
+                          size: 20,
+                          color: kHangyeolMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_queueExpanded) ...[
+                    const SizedBox(height: 6),
+                    for (var i = 0; i < items.length; i++)
+                      _buildQueueItemTile(items[i], i),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (running != null) ...[
+          if (showQueueCard) const SizedBox(height: 6),
+          _buildLiveProgressSection(
+            _queue.liveSteps,
+            _queue.activeStep,
+            _queue.elapsedMs,
+            headerTitle: '${running.stageLabel} · ${running.title}',
+            onCancel: _skipCurrentJob,
+            onToggleStep: _queue.toggleStepExpanded,
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildLiveProgressSection(
-    List<_LiveSearchStep> steps,
+    List<FarmFinderLiveStep> steps,
     int activeStep,
     int totalElapsedMs, {
     String headerTitle = '탐색 진행 중…',
     VoidCallback? onCancel,
+    void Function(int index)? onToggleStep,
   }) {
     if (steps.isEmpty) return const SizedBox.shrink();
     final visibleCount = (activeStep + 1).clamp(1, steps.length);
@@ -858,7 +852,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(headerTitle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                  child: Text(
+                    headerTitle,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                  ),
                 ),
                 Text(
                   _formatDuration(totalElapsedMs),
@@ -888,7 +886,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 final isExpanded = step.expanded;
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(() => step.expanded = !step.expanded),
+                  onTap: () {
+                    if (onToggleStep != null) {
+                      onToggleStep(i);
+                    } else {
+                      setState(() => step.expanded = !step.expanded);
+                    }
+                  },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
                     child: Column(
@@ -1107,12 +1111,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     Expanded(
                       child: FilledButton.icon(
                         key: const Key('ff-discover-btn'),
-                        onPressed: !widget.canWrite || _discBusy ? null : _runDiscover,
-                        icon: const Icon(Icons.search),
-                        label: Text(_discBusy ? '주산지 발굴 중…' : '대표 조직 발굴'),
+                        onPressed: !widget.canWrite ? null : _enqueueDiscover,
+                        icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.search),
+                        label: Text(_queue.isBusy ? '1단계 대기열에 추가' : '대표 조직 발굴'),
                       ),
                     ),
-                    if (_discBusy) ...[
+                    if (_queue.runningItem?.type == FarmFinderJobType.discover) ...[
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
                         key: const Key('ff-discover-cancel-btn'),
@@ -1120,7 +1124,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           foregroundColor: Colors.red.shade700,
                           side: BorderSide(color: Colors.red.shade300),
                         ),
-                        onPressed: _cancelDiscover,
+                        onPressed: _skipCurrentJob,
                         icon: const Icon(Icons.stop_circle_outlined, size: 18),
                         label: const Text('중단'),
                       ),
@@ -1131,16 +1135,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             ),
           ),
         ),
-        if (_discBusy) ...[
-          const SizedBox(height: 8),
-          _buildLiveProgressSection(
-            _discLiveSteps,
-            _discActiveStep,
-            _discElapsedMs,
-            headerTitle: _discForceRefresh ? '1단계 재탐색 진행 중…' : '1단계 대표 조직 탐색 중…',
-            onCancel: _cancelDiscover,
-          ),
-        ],
         if (res != null) ...[
           const SizedBox(height: 8),
           _buildTraceStepsSection(
@@ -1408,12 +1402,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                     Expanded(
                       child: FilledButton.icon(
                         key: const Key('ff-trace-btn'),
-                        onPressed: !widget.canWrite || _traceBusy ? null : _runTrace,
-                        icon: const Icon(Icons.location_searching),
-                        label: Text(_traceBusy ? '세부 주소 추적 중…' : '주소·연락처 추적'),
+                        onPressed: !widget.canWrite ? null : _enqueueTrace,
+                        icon: Icon(_queue.isBusy ? Icons.playlist_add : Icons.location_searching),
+                        label: Text(_queue.isBusy ? '2단계 대기열에 추가' : '주소·연락처 추적'),
                       ),
                     ),
-                    if (_traceBusy) ...[
+                    if (_queue.runningItem?.type == FarmFinderJobType.trace) ...[
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
                         key: const Key('ff-trace-cancel-btn'),
@@ -1421,7 +1415,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                           foregroundColor: Colors.red.shade700,
                           side: BorderSide(color: Colors.red.shade300),
                         ),
-                        onPressed: _cancelTrace,
+                        onPressed: _skipCurrentJob,
                         icon: const Icon(Icons.stop_circle_outlined, size: 18),
                         label: const Text('중단'),
                       ),
@@ -1432,16 +1426,6 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
             ),
           ),
         ),
-        if (_traceBusy) ...[
-          const SizedBox(height: 8),
-          _buildLiveProgressSection(
-            _traceLiveSteps,
-            _traceActiveStep,
-            _traceElapsedMs,
-            headerTitle: _traceForceRefresh ? '2단계 재추적 진행 중…' : '2단계 주소·연락처 추적 중…',
-            onCancel: _cancelTrace,
-          ),
-        ],
         if (res != null) ...[
           const SizedBox(height: 8),
           _buildTraceStepsSection(
@@ -1749,9 +1733,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
                 const SizedBox(height: 8),
                 Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
               ],
-              if (_discBusy || _traceBusy) ...[
+              if (_queue.isBusy) ...[
                 const SizedBox(height: 8),
                 const LinearProgressIndicator(),
+              ],
+              if (_queue.items.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _buildQueueSection(),
               ],
               const SizedBox(height: 8),
               _stage == 0 ? _buildStage1() : _buildStage2(),
