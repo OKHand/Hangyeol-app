@@ -108,6 +108,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   String _error = '';
 
   Timer? _discTimer;
+  Timer? _discPollTimer;
+  bool _discPolling = false;
+  bool _discUseServerProgress = false;
   int _discRequestId = 0;
   DateTime? _discStartedAt;
   List<_LiveSearchStep> _discLiveSteps = [];
@@ -116,6 +119,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   int _discStepStartMs = 0;
 
   Timer? _traceTimer;
+  Timer? _tracePollTimer;
+  bool _tracePolling = false;
+  bool _traceUseServerProgress = false;
   int _traceRequestId = 0;
   DateTime? _traceStartedAt;
   List<_LiveSearchStep> _traceLiveSteps = [];
@@ -146,7 +152,9 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _discTimer?.cancel();
+    _discPollTimer?.cancel();
     _traceTimer?.cancel();
+    _tracePollTimer?.cancel();
     _regionCtrl.dispose();
     _cropCtrl.dispose();
     _hintCtrl.dispose();
@@ -177,12 +185,100 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   static const _discThresholds = [0, 700, 2800, 4800];
   static const _traceThresholds = [0, 800, 2400, 4200, 6500];
 
+  List<_LiveSearchStep> _buildServerSteps(Map<String, dynamic> prog, int totalElapsedMs) {
+    final rawSteps = prog['steps'] as List? ?? const [];
+    final out = <_LiveSearchStep>[];
+    var usedMs = 0;
+    for (final raw in rawSteps) {
+      if (raw is! Map) continue;
+      final title = '${raw['toolLabel'] ?? raw['toolName'] ?? ''}'.trim();
+      final q = '${raw['querySummary'] ?? ''}'.trim();
+      final f = '${raw['findingsSummary'] ?? ''}'.trim();
+      final dMs = raw['durationMs'] is num ? (raw['durationMs'] as num).toInt() : 0;
+      usedMs += dMs;
+      final detail = [
+        if (q.isNotEmpty) '질의: $q',
+        if (f.isNotEmpty) '결과: $f',
+      ].join('\n');
+      final st = _LiveSearchStep(title: title.isEmpty ? '단계 ${out.length + 1}' : title, detail: detail);
+      st.durationMs = dMs;
+      st.expanded = false;
+      out.add(st);
+    }
+    final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
+    final activeDetail = '${prog['activeDetail'] ?? ''}'.trim();
+    if (activeLabel.isNotEmpty) {
+      final active = _LiveSearchStep(title: activeLabel, detail: activeDetail.isEmpty ? '진행 중…' : activeDetail);
+      active.durationMs = (totalElapsedMs - usedMs).clamp(0, 600000);
+      active.expanded = true;
+      out.add(active);
+    }
+    return out;
+  }
+
+  Future<void> _pollServerProgress({
+    required String jobId,
+    required bool isDiscover,
+    required int reqId,
+  }) async {
+    if (!mounted) return;
+    if (isDiscover) {
+      if (!_discBusy || reqId != _discRequestId || _discPolling) return;
+      _discPolling = true;
+    } else {
+      if (!_traceBusy || reqId != _traceRequestId || _tracePolling) return;
+      _tracePolling = true;
+    }
+    try {
+      final prog = await widget.client.call('farmfinder.progress', params: {'jobId': jobId});
+      if (!mounted) return;
+      if (isDiscover && (!_discBusy || reqId != _discRequestId)) return;
+      if (!isDiscover && (!_traceBusy || reqId != _traceRequestId)) return;
+      final status = '${prog['status'] ?? ''}';
+      if (status != 'running' && status != 'done') return;
+      final elapsed = isDiscover ? _discElapsedMs : _traceElapsedMs;
+      final steps = _buildServerSteps(prog, elapsed);
+      if (steps.isEmpty) return;
+      setState(() {
+        if (isDiscover) {
+          _discUseServerProgress = true;
+          _discLiveSteps = steps;
+          _discActiveStep = steps.length - 1;
+        } else {
+          _traceUseServerProgress = true;
+          _traceLiveSteps = steps;
+          _traceActiveStep = steps.length - 1;
+        }
+      });
+    } catch (_) {
+      // 폴링 실패 시 기존 추정 타이머 표시를 유지
+    } finally {
+      if (isDiscover) {
+        _discPolling = false;
+      } else {
+        _tracePolling = false;
+      }
+    }
+  }
+
   void _syncDiscElapsed() {
     if (!mounted || !_discBusy || _discStartedAt == null || _discLiveSteps.isEmpty) return;
     final prevTotal = _formatDuration(_discElapsedMs);
     final prevStep = _formatDuration(_discLiveSteps[_discActiveStep].durationMs);
     final prevActive = _discActiveStep;
     _discElapsedMs = DateTime.now().difference(_discStartedAt!).inMilliseconds.clamp(0, 600000);
+    if (_discUseServerProgress) {
+      var doneMs = 0;
+      for (var i = 0; i < _discActiveStep; i++) {
+        doneMs += _discLiveSteps[i].durationMs;
+      }
+      _discLiveSteps[_discActiveStep].durationMs = (_discElapsedMs - doneMs).clamp(0, 600000);
+      if (_formatDuration(_discElapsedMs) != prevTotal ||
+          _formatDuration(_discLiveSteps[_discActiveStep].durationMs) != prevStep) {
+        setState(() {});
+      }
+      return;
+    }
     var nextActive = _discActiveStep;
     while (nextActive + 1 < _discThresholds.length && _discElapsedMs >= _discThresholds[nextActive + 1]) {
       _discLiveSteps[nextActive].durationMs = (_discThresholds[nextActive + 1] - _discStepStartMs).clamp(0, 600000);
@@ -200,11 +296,14 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  void _startDiscProgress(String region, String crop) {
+  void _startDiscProgress(String region, String crop, String jobId, int reqId) {
     _discTimer?.cancel();
+    _discPollTimer?.cancel();
+    _discPolling = false;
+    _discUseServerProgress = false;
     final steps = [
       _LiveSearchStep(title: '검색 조건 · 키워드 준비', detail: '$region · $crop · 최대 $_discSearchCount회 검색'),
-      _LiveSearchStep(title: '웹 · 뉴스 검색', detail: 'Google 뉴스 RSS · Tavily · DuckDuckGo 등 최대 $_discSearchCount회 탐색 중'),
+      _LiveSearchStep(title: '웹 · 뉴스 검색', detail: 'Google 뉴스 RSS · Tavily · 네이버 등 최대 $_discSearchCount회 탐색 중'),
       _LiveSearchStep(title: 'GAP 공식 인증 대조', detail: '국립농산물품질관리원 GAP 인증 조직·품목 조회 중'),
       _LiveSearchStep(title: 'AI 분석 · 대표 조직 정리', detail: '수집된 근거를 중복 없이 대표 조직·농가로 정리 중'),
     ];
@@ -215,11 +314,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     _discStepStartMs = 0;
     _discStartedAt = DateTime.now();
     _discTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncDiscElapsed());
+    _discPollTimer = Timer.periodic(
+      const Duration(milliseconds: 1200),
+      (_) => _pollServerProgress(jobId: jobId, isDiscover: true, reqId: reqId),
+    );
   }
 
   void _stopDiscProgress() {
     _discTimer?.cancel();
     _discTimer = null;
+    _discPollTimer?.cancel();
+    _discPollTimer = null;
+    _discPolling = false;
     _discStartedAt = null;
   }
 
@@ -229,6 +335,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     final prevStep = _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs);
     final prevActive = _traceActiveStep;
     _traceElapsedMs = DateTime.now().difference(_traceStartedAt!).inMilliseconds.clamp(0, 600000);
+    if (_traceUseServerProgress) {
+      var doneMs = 0;
+      for (var i = 0; i < _traceActiveStep; i++) {
+        doneMs += _traceLiveSteps[i].durationMs;
+      }
+      _traceLiveSteps[_traceActiveStep].durationMs = (_traceElapsedMs - doneMs).clamp(0, 600000);
+      if (_formatDuration(_traceElapsedMs) != prevTotal ||
+          _formatDuration(_traceLiveSteps[_traceActiveStep].durationMs) != prevStep) {
+        setState(() {});
+      }
+      return;
+    }
     var nextActive = _traceActiveStep;
     while (nextActive + 1 < _traceThresholds.length && _traceElapsedMs >= _traceThresholds[nextActive + 1]) {
       _traceLiveSteps[nextActive].durationMs = (_traceThresholds[nextActive + 1] - _traceStepStartMs).clamp(0, 600000);
@@ -246,8 +364,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
   }
 
-  void _startTraceProgress(String target) {
+  void _startTraceProgress(String target, String jobId, int reqId) {
     _traceTimer?.cancel();
+    _tracePollTimer?.cancel();
+    _tracePolling = false;
+    _traceUseServerProgress = false;
     final steps = [
       _LiveSearchStep(title: '추적 대상 · GAP 공식 대조', detail: '$target · 최대 $_traceSearchCount회 검색'),
       _LiveSearchStep(title: '웹 · 뉴스 · 네이버 추적', detail: '주소·연락처 단서가 포함된 기사 및 웹 문서 수집 중'),
@@ -262,11 +383,18 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     _traceStepStartMs = 0;
     _traceStartedAt = DateTime.now();
     _traceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _syncTraceElapsed());
+    _tracePollTimer = Timer.periodic(
+      const Duration(milliseconds: 1200),
+      (_) => _pollServerProgress(jobId: jobId, isDiscover: false, reqId: reqId),
+    );
   }
 
   void _stopTraceProgress() {
     _traceTimer?.cancel();
     _traceTimer = null;
+    _tracePollTimer?.cancel();
+    _tracePollTimer = null;
+    _tracePolling = false;
     _traceStartedAt = null;
   }
 
@@ -358,11 +486,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       return;
     }
     final reqId = ++_discRequestId;
+    final jobId = 'd_${DateTime.now().millisecondsSinceEpoch}_$reqId';
     setState(() {
       _discBusy = true;
       _discResult = null;
       _error = '';
-      _startDiscProgress(region, crop);
+      _startDiscProgress(region, crop, jobId, reqId);
     });
     try {
       final res = await _callWithResumeRetry(
@@ -374,6 +503,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
           'searchCount': _discSearchCount,
           'mode': _discSearchCount >= 6 ? 'deep' : 'eco',
           'forceRefresh': _discForceRefresh,
+          'jobId': jobId,
         },
         () => _discRequestId,
         reqId,
@@ -405,11 +535,12 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     }
     final targetLabel = [grp, farm, rep].where((s) => s.isNotEmpty).join(' · ');
     final reqId = ++_traceRequestId;
+    final jobId = 't_${DateTime.now().millisecondsSinceEpoch}_$reqId';
     setState(() {
       _traceBusy = true;
       _traceResult = null;
       _error = '';
-      _startTraceProgress(targetLabel);
+      _startTraceProgress(targetLabel, jobId, reqId);
     });
     try {
       final res = await _callWithResumeRetry(
@@ -425,6 +556,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
           'searchCount': _traceSearchCount,
           'mode': _traceSearchCount >= 6 ? 'deep' : 'eco',
           'forceRefresh': _traceForceRefresh,
+          'jobId': jobId,
         },
         () => _traceRequestId,
         reqId,
@@ -547,9 +679,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       if (res['ok'] == true) {
         onSuccess();
         final rowNo = res['rowNumber'];
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(rowNo != null ? '구글 시트 $rowNo행에 저장했습니다.' : '구글 시트에 저장했습니다.')),
-        );
+        final dupWarn = res['duplicateWarning'] == true;
+        final existRow = res['existingRowNumber'];
+        final baseMsg = rowNo != null ? '구글 시트 $rowNo행에 저장했습니다.' : '구글 시트에 저장했습니다.';
+        final msg = dupWarn && existRow != null ? '$baseMsg (기존 $existRow행과 유사 항목 있음)' : baseMsg;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       } else {
         setState(() => _error = (res['error'] as String?) ?? '시트 저장에 실패했습니다.');
       }
@@ -667,6 +801,7 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     List<_LiveSearchStep> steps,
     int activeStep,
     int totalElapsedMs, {
+    String headerTitle = '탐색 진행 중…',
     VoidCallback? onCancel,
   }) {
     if (steps.isEmpty) return const SizedBox.shrink();
@@ -682,8 +817,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
               children: [
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('탐색 진행 중…', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                Expanded(
+                  child: Text(headerTitle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
                 ),
                 Text(
                   _formatDuration(totalElapsedMs),
@@ -958,7 +1093,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
         if (_discBusy) ...[
           const SizedBox(height: 8),
-          _buildLiveProgressSection(_discLiveSteps, _discActiveStep, _discElapsedMs, onCancel: _cancelDiscover),
+          _buildLiveProgressSection(
+            _discLiveSteps,
+            _discActiveStep,
+            _discElapsedMs,
+            headerTitle: _discForceRefresh ? '1단계 재탐색 진행 중…' : '1단계 대표 조직 탐색 중…',
+            onCancel: _cancelDiscover,
+          ),
         ],
         if (res != null) ...[
           const SizedBox(height: 8),
@@ -1253,7 +1394,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         ),
         if (_traceBusy) ...[
           const SizedBox(height: 8),
-          _buildLiveProgressSection(_traceLiveSteps, _traceActiveStep, _traceElapsedMs, onCancel: _cancelTrace),
+          _buildLiveProgressSection(
+            _traceLiveSteps,
+            _traceActiveStep,
+            _traceElapsedMs,
+            headerTitle: _traceForceRefresh ? '2단계 재추적 진행 중…' : '2단계 주소·연락처 추적 중…',
+            onCancel: _cancelTrace,
+          ),
         ],
         if (res != null) ...[
           const SizedBox(height: 8),
