@@ -185,7 +185,11 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
   static const _discThresholds = [0, 700, 2800, 4800];
   static const _traceThresholds = [0, 800, 2400, 4200, 6500];
 
-  List<_LiveSearchStep> _buildServerSteps(Map<String, dynamic> prog, int totalElapsedMs) {
+  List<_LiveSearchStep> _buildServerSteps(
+    Map<String, dynamic> prog,
+    int totalElapsedMs, {
+    List<_LiveSearchStep> previous = const [],
+  }) {
     final rawSteps = prog['steps'] as List? ?? const [];
     final out = <_LiveSearchStep>[];
     var usedMs = 0;
@@ -200,9 +204,13 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
         if (q.isNotEmpty) '질의: $q',
         if (f.isNotEmpty) '결과: $f',
       ].join('\n');
-      final st = _LiveSearchStep(title: title.isEmpty ? '단계 ${out.length + 1}' : title, detail: detail);
+      final resolvedTitle = title.isEmpty ? '단계 ${out.length + 1}' : title;
+      final st = _LiveSearchStep(title: resolvedTitle, detail: detail);
       st.durationMs = dMs;
-      st.expanded = false;
+      final idx = out.length;
+      st.expanded = (idx < previous.length && previous[idx].title == resolvedTitle)
+          ? previous[idx].expanded
+          : false;
       out.add(st);
     }
     final activeLabel = '${prog['activeLabel'] ?? ''}'.trim();
@@ -210,7 +218,10 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     if (activeLabel.isNotEmpty) {
       final active = _LiveSearchStep(title: activeLabel, detail: activeDetail.isEmpty ? '진행 중…' : activeDetail);
       active.durationMs = (totalElapsedMs - usedMs).clamp(0, 600000);
-      active.expanded = true;
+      final idx = out.length;
+      active.expanded = (idx < previous.length && previous[idx].title == activeLabel)
+          ? previous[idx].expanded
+          : true;
       out.add(active);
     }
     return out;
@@ -237,7 +248,8 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
       final status = '${prog['status'] ?? ''}';
       if (status != 'running' && status != 'done') return;
       final elapsed = isDiscover ? _discElapsedMs : _traceElapsedMs;
-      final steps = _buildServerSteps(prog, elapsed);
+      final prevSteps = isDiscover ? _discLiveSteps : _traceLiveSteps;
+      final steps = _buildServerSteps(prog, elapsed, previous: prevSteps);
       if (steps.isEmpty) return;
       setState(() {
         if (isDiscover) {
