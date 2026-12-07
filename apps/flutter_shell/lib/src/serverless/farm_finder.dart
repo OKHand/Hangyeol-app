@@ -465,13 +465,41 @@ class _FarmFinderPageState extends State<FarmFinderPage> with WidgetsBindingObse
     try {
       return await widget.client.call(action, params: params);
     } on PlatformAuthFailure catch (e) {
-      if (e.code == 'CONNECTION_FAILED' && _pausedWhileBusy && mounted && myReqId == currentReqId()) {
-        _pausedWhileBusy = false;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        if (!mounted || myReqId != currentReqId()) rethrow;
-        // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
-        final retryParams = Map<String, dynamic>.from(params)..['forceRefresh'] = false;
-        return await widget.client.call(action, params: retryParams);
+      if (e.code == 'CONNECTION_FAILED' && mounted && myReqId == currentReqId()) {
+        final jobId = '${params['jobId'] ?? ''}'.trim();
+        if (jobId.isNotEmpty) {
+          Map<String, dynamic>? partial;
+          for (var attempt = 0; attempt < 2; attempt++) {
+            try {
+              final prog = await widget.client.call(
+                'farmfinder.progress',
+                params: {'jobId': jobId, 'includeResult': true},
+              );
+              if (!mounted || myReqId != currentReqId()) rethrow;
+              if (prog['finalResult'] is Map) {
+                return Map<String, dynamic>.from(prog['finalResult'] as Map);
+              }
+              if (prog['partialResult'] is Map) {
+                partial = Map<String, dynamic>.from(prog['partialResult'] as Map);
+              }
+              if (prog['status'] == 'running' && attempt == 0) {
+                await Future<void>.delayed(const Duration(seconds: 2));
+                continue;
+              }
+            } catch (_) {
+              break;
+            }
+          }
+          if (partial != null) return partial;
+        }
+        if (_pausedWhileBusy) {
+          _pausedWhileBusy = false;
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (!mounted || myReqId != currentReqId()) rethrow;
+          // 백그라운드 전환 중 소켓이 끊겨도 서버에서 이미 완료·캐시된 결과를 안전하게 회수
+          final retryParams = Map<String, dynamic>.from(params)..['forceRefresh'] = false;
+          return await widget.client.call(action, params: retryParams);
+        }
       }
       rethrow;
     }

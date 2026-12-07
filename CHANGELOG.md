@@ -9,6 +9,12 @@
 
 ---
 
+## 2026-12-06 · Antigravity · 농가 찾기 시간 초과·연결 끊김 시 수집된 부분/완료 결과 자동 복구 표시
+
+- 요청: 검색 중 시간 초과로 연결이 끊겨도 오류 화면 대신 지금까지 수집된 결과를 표시하도록 개선.
+- 변경:
+  - `apps/flutter_shell/lib/src/serverless/farm_finder.dart`: `_callWithResumeRetry`에서 `CONNECTION_FAILED` 발생 시 `farmfinder.progress(jobId, includeResult: true)`를 조회해 서버의 `finalResult` 또는 AI 호출 직전 저장된 `partialResult`를 자동으로 회수·표시.
+
 ## 2026-12-06 · Antigravity · 농가 찾기 실시간 서버 진행률 폴링(`farmfinder.progress`) · 재탐색 헤더 구분 · 시트 중복 저장 안내
 
 - 요청: 검색·재탐색 진행 중인 실제 단계(꼬리물기 재검색 포함)를 실시간 표시하고 시트 저장 중복 안내 반영.
