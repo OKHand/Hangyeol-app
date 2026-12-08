@@ -66,7 +66,7 @@ class AppsScriptPlatformClient {
     if(authenticated&&token==null){throw PlatformAuthFailure('AUTH_REQUIRED','Google 로그인이 필요합니다.');}
     final startingToken=token;
     final original=http.Request('POST',url)..followRedirects=false..headers['Content-Type']='application/json'..body=jsonEncode({'action':action,'params':params??{},if(authenticated)'token':token});
-    final timeout=Duration(seconds:action.startsWith('farmfinder.')?180:(action.startsWith('photos.')||action.startsWith('discord.'))?120:45);
+    final timeout=Duration(seconds:(action.startsWith('photos.')||action.startsWith('discord.'))?120:45);
     try {
       var response=await _http.send(original).timeout(timeout);
       for(var hop=0;response.statusCode>=300&&response.statusCode<400;hop++){
