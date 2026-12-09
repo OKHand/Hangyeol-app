@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 import 'demo_erp.dart';
 import '../ui/hangyeol_theme.dart';
 
-/// Scales the whole report, including cell spacing and row heights.
+/// Scales the whole report, including cell spacing and row heights, while
+/// keeping the column header row pinned at the top during vertical scrolling.
 class ErpReportView extends StatefulWidget {
   const ErpReportView({super.key, required this.report, required this.condition,
     required this.online, required this.onBack, required this.onRowTap});
@@ -20,22 +21,48 @@ class ErpReportView extends StatefulWidget {
 }
 
 class _ErpReportViewState extends State<ErpReportView> {
-  final _tableKey = GlobalKey();
+  static const double _headerHeight = 36;
+  static const double _minRowHeight = 36;
+  static const double _cellPaddingX = 12;
+
   final _activeCellKey = GlobalKey();
+  final _headerHorizontal = ScrollController();
   final _horizontal = ScrollController();
   final _vertical = ScrollController();
   final _reportFocus = FocusNode();
   final _findFocus = FocusNode();
   final _findText = TextEditingController();
-  Size? _naturalSize;
+  List<double> _colWidths = const [];
+  List<double> _rowHeights = const [];
+  double _naturalWidth = 0;
+  double _naturalBodyHeight = 0;
   double _zoom = 1;
-  bool _fitWidth = false, _findOpen = false;
+  bool _fitWidth = false, _findOpen = false, _syncingHorizontal = false;
   List<({int row, int column})> _matches = [];
   Set<({int row, int column})> _matchingCells = {};
   int _matchIndex = -1, _revealVersion = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _horizontal.addListener(_syncHeaderFromBody);
+    _headerHorizontal.addListener(_syncBodyFromHeader);
+    _computeMetrics();
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpReportView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.report != widget.report) {
+      _computeMetrics();
+    }
+  }
+
+  @override
   void dispose() {
+    _horizontal.removeListener(_syncHeaderFromBody);
+    _headerHorizontal.removeListener(_syncBodyFromHeader);
+    _headerHorizontal.dispose();
     _horizontal.dispose();
     _vertical.dispose();
     _reportFocus.dispose();
@@ -44,12 +71,91 @@ class _ErpReportViewState extends State<ErpReportView> {
     super.dispose();
   }
 
-  void _measureTable() {
-    if (!mounted) { return; }
-    final box = _tableKey.currentContext?.findRenderObject();
-    if (box is RenderBox && box.hasSize && box.size != _naturalSize) {
-      setState(() => _naturalSize = box.size);
+  void _syncHeaderFromBody() {
+    if (_syncingHorizontal || !_horizontal.hasClients || !_headerHorizontal.hasClients) {
+      return;
     }
+    final target = _horizontal.offset.clamp(0.0, _headerHorizontal.position.maxScrollExtent).toDouble();
+    if ((_headerHorizontal.offset - target).abs() > 0.1) {
+      _syncingHorizontal = true;
+      _headerHorizontal.jumpTo(target);
+      _syncingHorizontal = false;
+    }
+  }
+
+  void _syncBodyFromHeader() {
+    if (_syncingHorizontal || !_horizontal.hasClients || !_headerHorizontal.hasClients) {
+      return;
+    }
+    final target = _headerHorizontal.offset.clamp(0.0, _horizontal.position.maxScrollExtent).toDouble();
+    if ((_horizontal.offset - target).abs() > 0.1) {
+      _syncingHorizontal = true;
+      _horizontal.jumpTo(target);
+      _syncingHorizontal = false;
+    }
+  }
+
+  void _scheduleHeaderSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) { _syncHeaderFromBody(); }
+    });
+  }
+
+  double _measureLineWidth(String text, TextStyle style) {
+    if (text.isEmpty) { return 0; }
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return painter.width;
+  }
+
+  void _computeMetrics() {
+    final columns = widget.report.columns;
+    final rows = widget.report.rows;
+    if (columns.isEmpty) {
+      _colWidths = const [];
+      _rowHeights = const [];
+      _naturalWidth = 0;
+      _naturalBodyHeight = 0;
+      return;
+    }
+    const headingStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.bold);
+    const cellStyle = TextStyle(fontSize: 12);
+    final maxTextWidths = List<double>.generate(
+      columns.length,
+      (i) => _measureLineWidth(columns[i], headingStyle),
+    );
+    final heights = List<double>.filled(rows.length, _minRowHeight);
+    for (var r = 0; r < rows.length; r++) {
+      final row = rows[r];
+      var maxLines = 1;
+      for (var c = 0; c < columns.length && c < row.length; c++) {
+        final raw = row[c];
+        if (raw.isEmpty) { continue; }
+        if (raw.contains('\n')) {
+          final lines = raw.split('\n');
+          if (lines.length > maxLines) { maxLines = lines.length; }
+          for (final line in lines) {
+            final w = _measureLineWidth(line, cellStyle);
+            if (w > maxTextWidths[c]) { maxTextWidths[c] = w; }
+          }
+        } else {
+          final w = _measureLineWidth(raw, cellStyle);
+          if (w > maxTextWidths[c]) { maxTextWidths[c] = w; }
+        }
+      }
+      if (maxLines > 1) {
+        heights[r] = math.max(_minRowHeight, maxLines * 18.0 + 14.0);
+      }
+    }
+    _colWidths = maxTextWidths
+        .map((w) => math.max(52.0, w.ceilToDouble() + _cellPaddingX * 2 + 8.0))
+        .toList();
+    _rowHeights = heights;
+    _naturalWidth = _colWidths.fold(0.0, (sum, w) => sum + w);
+    _naturalBodyHeight = _rowHeights.fold(0.0, (sum, h) => sum + h);
   }
 
   void _revealMatch() {
@@ -107,6 +213,7 @@ class _ErpReportViewState extends State<ErpReportView> {
 
   void _changeZoom(double current, double factor) {
     setState(() { _zoom = (current * factor).clamp(.01, 3).toDouble(); _fitWidth = false; });
+    _scheduleHeaderSync();
     _revealMatch();
   }
 
@@ -128,32 +235,88 @@ class _ErpReportViewState extends State<ErpReportView> {
   Widget _cell(String value, int row, int column, {bool heading = false}) {
     final active = _active(row, column);
     Widget text = Text(value, key: active ? const Key('erp-active-find-cell') : null,
+      softWrap: false,
+      overflow: TextOverflow.visible,
       style: TextStyle(fontSize: 12, fontWeight: heading ? FontWeight.bold : null,
         color: !heading && value.startsWith('-') ? const Color(0xff965044) : null));
-    if (!heading) {
-      text = Align(alignment: num.tryParse(value.replaceAll(',', '')) == null
-        ? Alignment.centerLeft : Alignment.centerRight, child: text);
-    }
+    text = Align(
+      alignment: heading
+          ? Alignment.centerLeft
+          : (num.tryParse(value.replaceAll(',', '')) == null
+              ? Alignment.centerLeft
+              : Alignment.centerRight),
+      child: text,
+    );
     if (!_matchingCells.contains((row: row, column: column))) { return text; }
     return DecoratedBox(key: active ? _activeCellKey : null,
       decoration: BoxDecoration(color: active ? const Color(0xffffd36a) : const Color(0xfffff0b3),
         border: active ? Border.all(color: const Color(0xff865c00), width: 2) : null), child: text);
   }
 
-  Widget _table() => DataTable(
-    key: _tableKey,
-    headingRowHeight: 36, dataRowMinHeight: 34, dataRowMaxHeight: 48,
-    horizontalMargin: 10, columnSpacing: 16,
-    headingRowColor: const WidgetStatePropertyAll(Color(0xffe7efe9)),
-    columns: widget.report.columns.indexed.map((column) =>
-      DataColumn(label: _cell(column.$2, -1, column.$1, heading: true))).toList(),
-    rows: widget.report.rows.indexed.map((row) => DataRow(
-      color: WidgetStatePropertyAll(row.$2.first == '[ 총 합 계 ]'
-        ? const Color(0xffdce9df)
-        : row.$1.isEven ? Colors.white : const Color(0xfff4f7f4)),
-      cells: row.$2.indexed.map((cell) => DataCell(_cell(cell.$2, row.$1, cell.$1),
-        onTap: () => widget.onRowTap(row.$2))).toList(),
-    )).toList(),
+  Widget _headerRow() => Container(
+    key: const Key('erp-sticky-header'),
+    width: _naturalWidth,
+    height: _headerHeight,
+    decoration: const BoxDecoration(
+      color: Color(0xffe7efe9),
+      border: Border(bottom: BorderSide(color: Color(0xffb8cdbf), width: 1.5)),
+    ),
+    child: Row(
+      children: [
+        for (var c = 0; c < widget.report.columns.length; c++)
+          SizedBox(
+            width: _colWidths[c],
+            height: _headerHeight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _cellPaddingX),
+              child: _cell(widget.report.columns[c], -1, c, heading: true),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _bodyRows() => SizedBox(
+    width: _naturalWidth,
+    height: _naturalBodyHeight,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var r = 0; r < widget.report.rows.length; r++)
+          Material(
+            color: widget.report.rows[r].isNotEmpty && widget.report.rows[r].first == '[ 총 합 계 ]'
+                ? const Color(0xffdce9df)
+                : (r.isEven ? Colors.white : const Color(0xfff4f7f4)),
+            child: InkWell(
+              onTap: () => widget.onRowTap(widget.report.rows[r]),
+              child: Container(
+                width: _naturalWidth,
+                height: _rowHeights[r],
+                decoration: const BoxDecoration(
+                  border: Border(bottom: BorderSide(color: kHangyeolDivider, width: 0.7)),
+                ),
+                child: Row(
+                  children: [
+                    for (var c = 0; c < widget.report.columns.length; c++)
+                      SizedBox(
+                        width: _colWidths[c],
+                        height: _rowHeights[r],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: _cellPaddingX),
+                          child: _cell(
+                            c < widget.report.rows[r].length ? widget.report.rows[r][c] : '',
+                            r,
+                            c,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
   );
 
   Widget _findBar() => TextFieldTapRegion(child: Padding(
@@ -177,26 +340,66 @@ class _ErpReportViewState extends State<ErpReportView> {
     ]),
   ));
 
-  Widget _scrollingTable(Widget table) {
+  Widget _scrollingTable(double scale) {
     final platform = Theme.of(context).platform;
     final desktop = [TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.linux].contains(platform);
     final behavior = ScrollConfiguration.of(context);
+    final scaledWidth = _naturalWidth * scale;
+    final scaledHeaderHeight = _headerHeight * scale;
+    final scaledBodyHeight = _naturalBodyHeight * scale;
+
     return ScrollConfiguration(behavior: behavior.copyWith(scrollbars: false,
       dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse}),
       child: Listener(onPointerDown: (_) => _reportFocus.requestFocus(),
-        child: SizedBox.expand(key: const Key('erp-table-viewport'), child: Scrollbar(
-          key: const Key('erp-horizontal-scrollbar'),
-          controller: _horizontal, thumbVisibility: desktop, interactive: true,
-          scrollbarOrientation: ScrollbarOrientation.bottom,
-          notificationPredicate: (event) => event.metrics.axis == Axis.horizontal,
-          child: Scrollbar(key: const Key('erp-vertical-scrollbar'),
-            controller: _vertical, thumbVisibility: desktop, interactive: true,
-            scrollbarOrientation: ScrollbarOrientation.right,
-            notificationPredicate: (event) => event.metrics.axis == Axis.vertical,
-            child: SingleChildScrollView(key: const Key('erp-vertical-scroll'), controller: _vertical,
-              child: SingleChildScrollView(key: const Key('erp-horizontal-scroll'), controller: _horizontal,
-                scrollDirection: Axis.horizontal, child: table)),
-          ),
+        child: SizedBox.expand(key: const Key('erp-table-viewport'), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: scaledHeaderHeight,
+              child: SingleChildScrollView(
+                key: const Key('erp-header-horizontal-scroll'),
+                controller: _headerHorizontal,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: scaledWidth,
+                  height: scaledHeaderHeight,
+                  child: FittedBox(
+                    fit: BoxFit.fill,
+                    alignment: Alignment.topLeft,
+                    child: _headerRow(),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Scrollbar(
+                key: const Key('erp-horizontal-scrollbar'),
+                controller: _horizontal, thumbVisibility: desktop, interactive: true,
+                scrollbarOrientation: ScrollbarOrientation.bottom,
+                notificationPredicate: (event) => event.metrics.axis == Axis.horizontal,
+                child: Scrollbar(key: const Key('erp-vertical-scrollbar'),
+                  controller: _vertical, thumbVisibility: desktop, interactive: true,
+                  scrollbarOrientation: ScrollbarOrientation.right,
+                  notificationPredicate: (event) => event.metrics.axis == Axis.vertical,
+                  child: SingleChildScrollView(key: const Key('erp-vertical-scroll'), controller: _vertical,
+                    child: SingleChildScrollView(key: const Key('erp-horizontal-scroll'), controller: _horizontal,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        key: const Key('erp-scaled-table'),
+                        width: scaledWidth,
+                        height: scaledBodyHeight,
+                        child: FittedBox(
+                          fit: BoxFit.fill,
+                          alignment: Alignment.topLeft,
+                          child: _bodyRows(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         )),
       ),
     );
@@ -204,13 +407,8 @@ class _ErpReportViewState extends State<ErpReportView> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, viewport) {
-    if (widget.report.rows.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureTable());
-    }
-    final natural = _naturalSize;
-    final scale = _fitWidth && natural != null && natural.width > 0
-      ? math.min(1.0, viewport.maxWidth / natural.width) : _zoom;
-    final table = _table();
+    final scale = _fitWidth && _naturalWidth > 0
+      ? math.min(1.0, viewport.maxWidth / _naturalWidth) : _zoom;
     final header = Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: SizedBox(width: double.infinity, child: Wrap(
@@ -230,14 +428,14 @@ class _ErpReportViewState extends State<ErpReportView> {
                 : () => _changeZoom(scale, 1 / 1.2), icon: const Icon(Icons.text_decrease)),
               Tooltip(message: '표 크기 초기화', child: TextButton(
                 style: TextButton.styleFrom(minimumSize: const Size(42, 40), padding: EdgeInsets.zero),
-                onPressed: () { setState(() { _zoom = 1; _fitWidth = false; }); _revealMatch(); },
+                onPressed: () { setState(() { _zoom = 1; _fitWidth = false; }); _scheduleHeaderSync(); _revealMatch(); },
                 child: Text('${(scale * 100).round()}%', style: const TextStyle(fontSize: 12)),
               )),
               IconButton(tooltip: '글자 크게', onPressed: scale >= 3 ? null
                 : () => _changeZoom(scale, 1.2), icon: const Icon(Icons.text_increase)),
               IconButton(key: const Key('erp-fit-columns'), tooltip: '전체 열 보기',
                 onPressed: widget.report.rows.isEmpty ? null : () {
-                  setState(() => _fitWidth = true); _revealMatch();
+                  setState(() => _fitWidth = true); _scheduleHeaderSync(); _revealMatch();
                 }, icon: const Icon(Icons.fit_screen)),
             ]),
           ],
@@ -247,7 +445,7 @@ class _ErpReportViewState extends State<ErpReportView> {
         decoration: BoxDecoration(color: kHangyeolSurface, borderRadius: BorderRadius.circular(12)),
         child: Text(widget.condition, style: const TextStyle(fontSize: 12, color: kHangyeolInk))),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-        Expanded(child: Text('결과 ${widget.report.rows.where((r) => r.first != '[ 총 합 계 ]').length}건${widget.online ? "" : " · 샘플 자료"}',
+        Expanded(child: Text('결과 ${widget.report.rows.where((r) => r.isNotEmpty && r.first != '[ 총 합 계 ]').length}건${widget.online ? "" : " · 샘플 자료"}',
           style: const TextStyle(fontSize: 12, color: kHangyeolMuted))),
         TextButton.icon(key: const Key('erp-open-find'), onPressed: widget.report.rows.isEmpty ? null : _openFind,
           icon: const Icon(Icons.search, size: 18), label: const Text('찾기')),
@@ -264,11 +462,11 @@ class _ErpReportViewState extends State<ErpReportView> {
         ConstrainedBox(constraints: BoxConstraints(maxHeight: viewport.maxHeight * .65),
           child: SingleChildScrollView(primary: false, child: header)),
         Expanded(child: widget.report.rows.isEmpty
-          ? const Center(child: Text('조건에 맞는 내역이 없습니다.\n조회 조건으로 돌아가 조건을 바꿔 주세요.', textAlign: TextAlign.center))
-          : _scrollingTable(natural == null ? table : SizedBox(
-              key: const Key('erp-scaled-table'), width: natural.width * scale, height: natural.height * scale,
-              child: FittedBox(fit: BoxFit.fill, alignment: Alignment.topLeft, child: table),
-            )),
+          ? Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(widget.report.emptyMessage ?? '조건에 맞는 내역이 없습니다.\n조회 조건으로 돌아가 조건을 바꿔 주세요.', textAlign: TextAlign.center),
+            ))
+          : _scrollingTable(scale),
         ),
       ]),
     ));

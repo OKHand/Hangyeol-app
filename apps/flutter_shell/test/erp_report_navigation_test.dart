@@ -149,4 +149,30 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}));
+
+  testWidgets('column header stays pinned on vertical scroll and stays aligned on horizontal scroll', (tester) async {
+    await showReport(tester, width: 520, height: 700);
+    final viewport = tester.getRect(find.byKey(const Key('erp-table-viewport')));
+    final headerBefore = tester.getRect(find.text('열 제목 0'));
+    final cellBefore = tester.getRect(find.text('거래 내역 0-0'));
+    expect(headerBefore.top, greaterThanOrEqualTo(viewport.top - 0.5));
+    expect(headerBefore.left, closeTo(cellBefore.left, 0.5));
+
+    // 세로로 크게 스크롤해도 열 제목줄은 viewport 상단에 그대로 고정되어야 함
+    scroll(tester, 'vertical').jumpTo(600);
+    await tester.pumpAndSettle();
+    final headerAfterVertical = tester.getRect(find.text('열 제목 0'));
+    expect(headerAfterVertical.top, closeTo(headerBefore.top, 0.5));
+    expect(tester.getRect(find.text('거래 내역 0-0')).top, lessThan(viewport.top));
+
+    // 가로로 스크롤하면 헤더와 본문 열이 정확히 같은 오프셋으로 함께 이동해야 함
+    scroll(tester, 'horizontal').jumpTo(300);
+    await tester.pumpAndSettle();
+    final headerAfterHoriz = tester.getRect(find.text('열 제목 5'));
+    final cellAfterHoriz = tester.getRect(find.text('거래 내역 20-5'));
+    expect(headerAfterHoriz.left, closeTo(cellAfterHoriz.left, 0.5));
+    expect(headerAfterHoriz.top, closeTo(headerBefore.top, 0.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

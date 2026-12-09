@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:crypto/crypto.dart';
+import 'package:hangyeol_platform/src/demo/demo_erp.dart';
 import 'package:hangyeol_platform/src/serverless/client.dart';
 import 'package:hangyeol_platform/src/serverless/app.dart';
 import 'package:flutter/material.dart';
@@ -101,5 +102,14 @@ void main(){
     await tester.tap(find.text('로그인 확인'));await tester.pumpAndSettle();expect(find.text('직원·권한'),findsNothing);expect(find.text('ERP 조회'),findsOneWidget);expect(vault.values[client.storageKey],'cd'*32);expect(find.text('빠른 체험'),findsNothing);
     await tester.tap(find.byTooltip('로그아웃'));await tester.pumpAndSettle();expect(vault.values,isEmpty);expect(find.byKey(const Key('google-login')),findsOneWidget);expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox.shrink());client.close();
+  });
+  test('report preserves server result.message on non-success responses',()async{
+    final client=AppsScriptPlatformClient(Uri.parse(endpoint),client:MockClient((request)async{
+      return http.Response.bytes(utf8.encode(jsonEncode({'ok':true,'result':{'success':false,'message':'해당 기간의 출고 데이터가 없습니다.'}})),200);
+    }))..token='ab'*32;
+    final report=await client.report(const DemoQuery(mode:'출고',customer:'없는거래처'));
+    expect(report.rows,isEmpty);
+    expect(report.emptyMessage,'해당 기간의 출고 데이터가 없습니다.');
+    client.close();
   });
 }

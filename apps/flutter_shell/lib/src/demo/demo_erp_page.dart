@@ -5,10 +5,11 @@ import '../ui/hangyeol_theme.dart';
 
 const demoGreen = Color(0xff1e6247);
 class DemoErpPage extends StatefulWidget {
-  const DemoErpPage({super.key,this.loadReport,this.loadSuggestions,this.refreshSuggestions});
+  const DemoErpPage({super.key,this.loadReport,this.loadSuggestions,this.refreshSuggestions,this.now});
   final Future<DemoReport> Function(DemoQuery)? loadReport;
   final Future<Map<String,List<String>>> Function()? loadSuggestions;
   final Future<Map<String,List<String>>> Function()? refreshSuggestions;
+  final DateTime Function()? now;
   bool get online => loadReport != null;
   @override
   State<DemoErpPage> createState() => _DemoErpPageState();
@@ -36,6 +37,17 @@ class _DemoErpPageState extends State<DemoErpPage> {
   DemoQuery get _query => DemoQuery(mode: _mode, customer: _fields['customer']!.text, div: _fields['div']!.text, item: _fields['item']!.text, sales: _fields['sales']!.text, origin: _fields['origin']!.text, start: _start, end: _end, view: _mode == '재고' ? _stock : _view, groupBy: _group);
   Future<void> _run() async {
     if(_busy){return;}
+    if (_start != null && _end != null && _start!.isAfter(_end!)) {
+      setState(() => _error = '시작일이 종료일보다 늦습니다. 날짜를 확인해 주세요.');
+      return;
+    }
+    if (widget.online && const {'입고', '출고', '통합'}.contains(_mode)) {
+      final hasCondition = _start != null || _end != null || _fields.values.any((c) => demoTokens(c.text).isNotEmpty);
+      if (!hasCondition) {
+        setState(() => _error = '최소 하나의 조회 조건을 입력하세요.');
+        return;
+      }
+    }
     final query=_query;
     final requestedMode=_mode;
     final snapshotCondition=_mode == '재고' ? '재고 · $_stock' : '$_mode | ${_fields.entries.where((e)=>e.value.text.trim().isNotEmpty).map((e)=>e.value.text.trim()).join(" · ")} | ${_start==null?"전체":demoDay(_start!)} ~ ${_end==null?"전체":demoDay(_end!)}';
@@ -53,7 +65,15 @@ class _DemoErpPageState extends State<DemoErpPage> {
   }
   void _reset() { setState(() { for (final c in _fields.values) { c.clear(); } _start = null; _end = null; _view = 'A'; _stock = '규격별'; _group = 'detail'; _error = ''; }); }
   Future<void> _date(bool start) async {
-    final date = await showDatePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime(2040), initialDate: (start ? _start : _end) ?? DateTime(2026,11,start ? 1 : 10), helpText: start ? '시작일' : '종료일');
+    final minDate = DateTime(2020);
+    final maxDate = DateTime(2040);
+    final fallback = widget.online
+        ? (widget.now?.call() ?? DateTime.now())
+        : DateTime(2026, 11, start ? 1 : 10);
+    var initial = (start ? _start : _end) ?? fallback;
+    if (initial.isBefore(minDate)) { initial = minDate; }
+    if (initial.isAfter(maxDate)) { initial = maxDate; }
+    final date = await showDatePicker(context: context, firstDate: minDate, lastDate: maxDate, initialDate: initial, helpText: start ? '시작일' : '종료일');
     if (date != null && mounted) { setState(() { if (start) { _start = date; } else { _end = date; } }); }
   }
   @override
@@ -161,9 +181,9 @@ class _DemoMultiFieldState extends State<DemoMultiField> {
   @override
   Widget build(BuildContext context) => RawAutocomplete<String>(textEditingController: widget.controller, focusNode: _focus,
     optionsBuilder: (value) {
-      final query = demoNormalize(value.text.split(RegExp('[,，]')).last);
+      final query = value.text.split(RegExp('[,，]')).last;
       final selected = demoTokens(value.text);
-      return widget.options.where((v) => !selected.contains(v) && demoNormalize(v).contains(query)).take(15);
+      return widget.options.where((v) => !selected.contains(v) && demoMatchesSuggestion(v, query)).take(15);
     },
     onSelected: (name) { final previous = _typed.split(RegExp('[,，]'))..removeLast(); widget.controller.text = "${[...previous.map((s) => s.trim()).where((s) => s.isNotEmpty), name].join(', ')}, "; widget.controller.selection = TextSelection.collapsed(offset: widget.controller.text.length); _typed = widget.controller.text; },
     fieldViewBuilder: (context, controller, focus, submit) => TextField(key: Key('demo-${widget.fieldKey}'), controller: controller, focusNode: focus, onTapOutside: (_) => focus.unfocus(), onChanged: (value) => _typed = value, onTap: () => _typed = controller.text, onSubmitted: (_) { _typed = controller.text; submit(); }, style: const TextStyle(fontSize: 14, color: kHangyeolInk), decoration: InputDecoration(labelText: widget.label, hintText: widget.hint, filled: true, fillColor: kHangyeolSurface, isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kHangyeolPrimary, width: 1.4)), suffixIcon: IconButton(tooltip: '${widget.label} 지우기', onPressed: () { controller.clear(); _typed = ''; }, icon: const Icon(Icons.clear, size: 16)))),

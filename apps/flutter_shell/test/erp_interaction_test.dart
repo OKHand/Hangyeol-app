@@ -129,4 +129,81 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('autocomplete supports Korean chosung search alongside substring matching', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Padding(
+      padding: const EdgeInsets.all(20),
+      child: DemoMultiField(
+        controller: controller,
+        options: const ['김해부산씨드', '담양 우정종묘', '다른상사'],
+        label: '거래처명',
+        hint: '거래처',
+        fieldKey: 'customer',
+      ),
+    ))));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const Key('demo-customer'));
+    await tester.enterText(field, 'ㄱㅎㅂㅅ');
+    await tester.pumpAndSettle();
+    expect(find.text('김해부산씨드'), findsOneWidget);
+    expect(find.text('담양 우정종묘'), findsNothing);
+
+    await tester.tap(find.text('김해부산씨드'));
+    await tester.pumpAndSettle();
+    expect(controller.text, '김해부산씨드, ');
+
+    await tester.enterText(field, '김해부산씨드, ㅇㅈㅈㅁ');
+    await tester.pumpAndSettle();
+    expect(find.text('담양 우정종묘'), findsOneWidget);
+    expect(find.text('김해부산씨드'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('online ERP guards empty ledger queries, defaults date picker to today, and displays server emptyMessage', (tester) async {
+    tester.view.physicalSize = const Size(420, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var reportCalls = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DemoErpPage(
+      now: () => DateTime(2026, 12, 8),
+      loadSuggestions: () async => {'customer': ['김해부산씨드']},
+      loadReport: (q) async {
+        reportCalls++;
+        return const DemoReport(
+          ['조회 결과'],
+          [],
+          emptyMessage: '선택한 조건에 일치하는 출고 내역이 없습니다. (서버 안내)',
+        );
+      },
+    ))));
+    await tester.pumpAndSettle();
+
+    // 조건 없이 출고 조회 시 서버 호출 전에 안내 문구 표시
+    await tester.tap(find.byKey(const Key('demo-query')));
+    await tester.pumpAndSettle();
+    expect(reportCalls, 0);
+    expect(find.text('최소 하나의 조회 조건을 입력하세요.'), findsOneWidget);
+
+    // 온라인 날짜 피커가 체험 고정일(2026-11)이 아닌 오늘(2026-12-08)로 열림
+    await tester.tap(find.text('시작일 전체'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2026'), findsWidgets);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-08'), findsOneWidget);
+
+    // 조건 입력 후 조회 시 서버가 보낸 emptyMessage를 그대로 표시
+    await tester.tap(find.byKey(const Key('demo-query')));
+    await tester.pumpAndSettle();
+    expect(reportCalls, 1);
+    expect(find.text('선택한 조건에 일치하는 출고 내역이 없습니다. (서버 안내)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

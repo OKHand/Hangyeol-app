@@ -9,6 +9,26 @@ String demoNumber(num value) {
 }
 String demoDay(DateTime value) => '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 String demoNormalize(String text) => text.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+const _chosung = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+final _chosungOnly = RegExp(r'^[ㄱ-ㅎ]+$');
+String demoChosung(String text) {
+  final out = StringBuffer();
+  for (final unit in text.codeUnits) {
+    if (unit >= 0xAC00 && unit <= 0xD7A3) {
+      out.write(_chosung[(unit - 0xAC00) ~/ 588]);
+    } else {
+      out.writeCharCode(unit);
+    }
+  }
+  return out.toString();
+}
+bool demoMatchesSuggestion(String candidate, String rawQuery) {
+  final query = demoNormalize(rawQuery);
+  if (query.isEmpty) { return true; }
+  final normalized = demoNormalize(candidate);
+  if (normalized.contains(query)) { return true; }
+  return _chosungOnly.hasMatch(query) && demoChosung(normalized).contains(query);
+}
 List<String> demoTokens(String text) => text.split(RegExp('[,，]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().toList();
 const demoModes = ['입고', '출고', '통합', '요약', '집계', '재고'];
 const _rates = {'KRW': 1, 'USD': 1400, 'EUR': 1600, 'JPY': 9.5, 'CNY': 200};
@@ -26,8 +46,9 @@ class DemoEntry {
 final demoEntries = (demoFixture['entries'] as List).map((v) => DemoEntry(v['side'] as String, List<Object?>.from(v['row'] as List))).toList();
 final _header = List<String>.from(demoFixture['header'] as List);
 class DemoReport {
-  const DemoReport(this.columns, this.rows, {this.title});
+  const DemoReport(this.columns, this.rows, {this.title, this.emptyMessage});
   final String? title;
+  final String? emptyMessage;
   final List<String> columns;
   final List<List<String>> rows;
   String csv() {

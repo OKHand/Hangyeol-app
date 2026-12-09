@@ -1,7 +1,7 @@
 name: hangyeol_platform
 description: 한결씨드 업무 플랫폼 기기 기능과 원격 업무 화면
 publish_to: none
-version: 0.2.2+3
+version: 0.2.3+4
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:

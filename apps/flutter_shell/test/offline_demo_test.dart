@@ -79,7 +79,7 @@ void main(){
     await tester.tap(find.text('ERP').last);await tester.pumpAndSettle();expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip,'출고')).selected,isTrue);
     await tester.enterText(find.byKey(const Key('demo-customer')),'가명A종묘');await tester.pumpAndSettle();expect(find.text('나상 가명A종묘'),findsOneWidget);
     await tester.tap(find.text('나상 가명A종묘'));await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('demo-query')));await tester.tap(find.byKey(const Key('demo-query')));await tester.pumpAndSettle();expect(find.byType(DataTable),findsOneWidget);expect(find.textContaining('결과 8건'),findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('demo-query')));await tester.tap(find.byKey(const Key('demo-query')));await tester.pumpAndSettle();expect(find.byKey(const Key('erp-sticky-header')),findsOneWidget);expect(find.byKey(const Key('erp-scaled-table')),findsOneWidget);expect(find.textContaining('결과 8건'),findsOneWidget);
     await tester.tap(find.text('조회 조건'));await tester.pumpAndSettle();expect(tester.widget<TextField>(find.byKey(const Key('demo-customer'))).controller!.text,contains('나상 가명A종묘'));
     expect(tester.takeException(),isNull);await tester.pumpWidget(const SizedBox.shrink());
   });

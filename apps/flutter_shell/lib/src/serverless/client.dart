@@ -108,7 +108,10 @@ class AppsScriptPlatformClient {
   }
   Future<DemoReport> report(DemoQuery q) async {
     final result=await call('erp.query',params:{'mode':q.mode,'customers':demoTokens(q.customer),'divs':demoTokens(q.div),'items':demoTokens(q.item),'sales':demoTokens(q.sales),'origins':demoTokens(q.origin),'startDate':q.start==null?'':demoDay(q.start!),'endDate':q.end==null?'':demoDay(q.end!),'view':q.view,'groupBy':q.groupBy});
-    if(result['success']!=true){return const DemoReport(['조회 결과'],[]);}
+    if(result['success']!=true){
+      final msg='${result['message']??''}'.trim();
+      return DemoReport(const ['조회 결과'],const [],emptyMessage:msg.isEmpty?null:msg);
+    }
     final data=(result['data'] as List).map((r)=>List<String>.from(r as List)).toList();
     if(data.length<2){throw PlatformAuthFailure('INVALID_RESULT','조회 결과를 확인하지 못했습니다.');}
     final indices=data[1].indexed.where((c)=>c.$2.isNotEmpty&&c.$2!='System_UID').map((c)=>c.$1).toList();
