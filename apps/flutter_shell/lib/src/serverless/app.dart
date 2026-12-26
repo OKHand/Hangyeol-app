@@ -1,5 +1,6 @@
 import '../market/market_prices.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -60,9 +61,26 @@ class _AuthHomeState extends State<_AuthHome> with WidgetsBindingObserver {
   String _error='';
   int _tab=0;
   int _photoSettingsRevision=0;
+  DateTime? _lastAuthRefreshAt;
   PhotoRepository? _photoRepository;
   String? _photoRepositoryToken;
   bool _cacheOpening=false;
+
+  String _userCacheKey(AppsScriptPlatformClient client)=>'${client.storageKey}.user';
+  Future<void> _saveCachedUser(AppsScriptPlatformClient client,Map<String,dynamic> user,{required String expectedToken}) async {
+    if(client.token==null||client.token!=expectedToken){return;}
+    try{await _vault.write(_userCacheKey(client),jsonEncode(user));}catch(_){}
+  }
+  Future<Map<String,dynamic>?> _readCachedUser(AppsScriptPlatformClient client) async {
+    try{
+      final raw=await _vault.read(_userCacheKey(client));
+      if(raw==null||raw.isEmpty){return null;}
+      final decoded=jsonDecode(raw);
+      if(decoded is Map&&(decoded['email'] as String?)?.isNotEmpty==true){return Map<String,dynamic>.from(decoded);}
+    }catch(_){}
+    return null;
+  }
+
   PhotoRepository _photosFor(){
     if(_photoRepository==null||_photoRepositoryToken!=_client!.token){
       _photoRepository?.dispose();_photoRepositoryToken=_client!.token;
@@ -89,13 +107,30 @@ class _AuthHomeState extends State<_AuthHome> with WidgetsBindingObserver {
   void initState(){super.initState();WidgetsBinding.instance.addObserver(this);_vault=widget.vault??SecureSessionVault();try{_client=widget.client??AppsScriptPlatformClient(Uri.parse(widget.apiUrl));_restore();}catch(_){_error='회사 연결 주소가 설정되지 않은 빌드입니다.';}}
   Future<void> _restore() async {
     final client=_client!;setState(()=>_busy=true);
-    try{client.token=await _vault.read(client.storageKey);if(client.token!=null){final user=await client.me();if(mounted){setState(()=>_user=user);}}}
+    try{
+      final results=await Future.wait<dynamic>([_vault.read(client.storageKey),_readCachedUser(client)]);
+      final savedToken=results[0] as String?;
+      final cachedUser=results[1] as Map<String,dynamic>?;
+      client.token=savedToken;
+      if(savedToken!=null){
+        if(cachedUser!=null){
+          if(mounted){setState((){_user=cachedUser;_busy=false;});}
+          unawaited(_refreshUser(force:true,silentNetworkError:true));
+          return;
+        }
+        final user=await client.me();
+        _lastAuthRefreshAt=DateTime.now();
+        unawaited(_saveCachedUser(client,user,expectedToken:savedToken));
+        if(mounted){setState(()=>_user=user);}
+      }
+    }
     catch(error){await _handle(error);}
-    finally{if(mounted){setState(()=>_busy=false);}}
+    finally{if(mounted&&_busy){setState(()=>_busy=false);}}
   }
   Future<void> _handle(Object error) async {
     if(error is PlatformAuthFailure&&['AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED','IDENTITY_CHANGED'].contains(error.code)){
-      _closePhotos();_client?.token=null;try{if(_client!=null){await _vault.delete(_client!.storageKey);}}catch(_){}
+      _closePhotos();_client?.token=null;
+      try{if(_client!=null){await _vault.delete(_client!.storageKey);await _vault.delete(_userCacheKey(_client!));}}catch(_){}
       if(mounted){setState((){_user=null;_attempt=null;_visitedTabs..clear()..add(0);});}
     }
     if(mounted){setState(()=>_error=error is PlatformAuthFailure?error.message:'기기의 로그인 정보를 처리하지 못했습니다. 다시 시도해 주세요.');}
@@ -117,20 +152,57 @@ class _AuthHomeState extends State<_AuthHome> with WidgetsBindingObserver {
     final attempt=_attempt;if(attempt==null||_polling||_client==null){return;}
     if(DateTime.now().isAfter(attempt.expiresAt)){_cancel();if(mounted){setState(()=>_error='로그인 요청이 만료되었습니다. 다시 시작해 주세요.');}return;}
     _polling=true;
-    try{final user=await _client!.poll(attempt);if(!mounted||_attempt!=attempt){_client!.token=null;return;}if(user!=null){await _vault.write(_client!.storageKey,_client!.token!);_timer?.cancel();setState((){_user=user;_attempt=null;_tab=0;_visitedTabs..clear()..add(0);_error='';});}}
+    try{
+      final user=await _client!.poll(attempt);
+      if(!mounted||_attempt!=attempt){_client!.token=null;return;}
+      if(user!=null){
+        final newToken=_client!.token!;
+        await _vault.write(_client!.storageKey,newToken);
+        await _saveCachedUser(_client!,user,expectedToken:newToken);
+        _lastAuthRefreshAt=DateTime.now();
+        _timer?.cancel();
+        setState((){_user=user;_attempt=null;_tab=0;_visitedTabs..clear()..add(0);_error='';});
+      }
+    }
     catch(error){await _handle(error);if(error is PlatformAuthFailure&&['LOGIN_EXPIRED','ACCESS_DENIED'].contains(error.code)){_cancel();}}
     finally{_polling=false;}
   }
   void _cancel(){_timer?.cancel();if(mounted){setState(()=>_attempt=null);}}
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){if(_attempt!=null){_poll();}else if(_user!=null){_refreshUser();}}}
-  Future<void> _refreshUser() async {final token=_client!.token;try{final user=await _client!.me();if(mounted&&token==_client!.token){if(_user?['role']!=user['role']){_client!.invalidateReadCache();}setState(()=>_user=user);}}catch(error){if(token==_client!.token){await _handle(error);}}}
+  void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed){if(_attempt!=null){_poll();}else if(_user!=null){_refreshUser(silentNetworkError:true);}}}
+  Future<void> _refreshUser({bool force=false,bool silentNetworkError=false}) async {
+    final client=_client;if(client==null){return;}
+    final token=client.token;if(token==null){return;}
+    if(!force&&_lastAuthRefreshAt!=null&&DateTime.now().difference(_lastAuthRefreshAt!)<const Duration(seconds:60)){return;}
+    try{
+      final user=await client.me();
+      _lastAuthRefreshAt=DateTime.now();
+      unawaited(_saveCachedUser(client,user,expectedToken:token));
+      if(mounted&&token==client.token){
+        if(_user?['role']!=user['role']){client.invalidateReadCache();}
+        if(jsonEncode(_user)!=jsonEncode(user)||_error.isNotEmpty){
+          setState((){_user=user;_error='';});
+        }
+      }
+    }catch(error){
+      if(token==client.token){
+        final isAuthRevoked=error is PlatformAuthFailure&&const {'AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED','IDENTITY_CHANGED'}.contains(error.code);
+        if(isAuthRevoked||!silentNetworkError||_user==null){await _handle(error);}
+      }
+    }
+  }
   Future<DemoReport> _report(DemoQuery query) async {final token=_client!.token;try{return await _client!.report(query);}catch(error){if(token==_client!.token){await _handle(error);}rethrow;}}
   Future<Map<String,List<String>>> _suggestions() async {final token=_client!.token;try{return await _client!.suggestions();}catch(error){if(token==_client!.token){await _handle(error);}rethrow;}}
-  Future<Map<String,List<String>>> _refreshSuggestions() async {_client!.invalidateReadCache();return _suggestions();}
+  Future<Map<String,List<String>>> _refreshSuggestions() async {_client!.invalidateReadCache(action:'erp.suggestions');return _suggestions();}
   Future<void> _logout() async {
     if(_busy){return;}setState(()=>_busy=true);
-    try{await _client!.logout();_closePhotos();if(mounted){setState((){_user=null;_error='';_tab=0;_visitedTabs..clear()..add(0);});}await _vault.delete(_client!.storageKey);}
+    try{
+      await _client!.logout();
+      _closePhotos();
+      if(mounted){setState((){_user=null;_error='';_tab=0;_visitedTabs..clear()..add(0);});}
+      await _vault.delete(_client!.storageKey);
+      await _vault.delete(_userCacheKey(_client!));
+    }
     catch(error){await _handle(error);}
     finally{if(mounted){setState(()=>_busy=false);}}
   }
@@ -148,10 +220,10 @@ class _AuthHomeState extends State<_AuthHome> with WidgetsBindingObserver {
     final perms = (user['permissions'] as List? ?? []);
     final manage = perms.contains('staff.manage');
     final roleLabel=const {'owner':'최초 관리자','admin':'관리자','member':'직원','viewer':'조회자'}[user['role']]??'${user['role']??''}';
-    return Scaffold(appBar:AppBar(toolbarHeight:54,bottom:const PreferredSize(preferredSize:Size.fromHeight(1),child:Divider(height:1,color:kHangyeolDivider)),titleSpacing:14,title:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.eco,size:20,color:kHangyeolPrimary),SizedBox(width:6),Text('한결씨드 온라인')]),const SizedBox(height:1),Text('${user['email']} · $roleLabel',overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w400,color:kHangyeolMuted))]),actions:[Padding(padding:const EdgeInsets.only(top:16,right:4),child:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'계정·권한 새로 확인',onPressed:_refreshUser,icon:const Icon(Icons.refresh,size:20)),IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'로그아웃',onPressed:_busy?null:_logout,icon:const Icon(Icons.logout,size:20))]))]),body:SafeArea(child:Column(children:[if(_error.isNotEmpty)Padding(padding:const EdgeInsets.all(6),child:Text(_error,style:TextStyle(color:Theme.of(context).colorScheme.error))),Expanded(child:IndexedStack(index:_tab,children:[
+    return Scaffold(appBar:AppBar(toolbarHeight:54,bottom:const PreferredSize(preferredSize:Size.fromHeight(1),child:Divider(height:1,color:kHangyeolDivider)),titleSpacing:14,title:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.eco,size:20,color:kHangyeolPrimary),SizedBox(width:6),Text('한결씨드 온라인')]),const SizedBox(height:1),Text('${user['email']} · $roleLabel',overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w400,color:kHangyeolMuted))]),actions:[Padding(padding:const EdgeInsets.only(top:16,right:4),child:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'계정·권한 새로 확인',onPressed:()=>_refreshUser(force:true),icon:const Icon(Icons.refresh,size:20)),IconButton(visualDensity:VisualDensity.compact,constraints:const BoxConstraints(minWidth:36,minHeight:32),padding:const EdgeInsets.symmetric(horizontal:6),tooltip:'로그아웃',onPressed:_busy?null:_logout,icon:const Icon(Icons.logout,size:20))]))]),body:SafeArea(child:Column(children:[if(_error.isNotEmpty)Padding(padding:const EdgeInsets.all(6),child:Text(_error,style:TextStyle(color:Theme.of(context).colorScheme.error))),Expanded(child:IndexedStack(index:_tab,children:[
       DemoErpPage(key:ValueKey('erp-${user['email']}'),loadReport:_report,loadSuggestions:_suggestions,refreshSuggestions:_refreshSuggestions),
       _visitedTabs.contains(1)?OnlinePhotosPage(key:ValueKey('photos-${user['email']}'),client:_client!,email:user['email'] as String,canCreate:perms.contains('photos.create'),owner:user['role']=='owner',canManage:manage,onAuthError:_handle,settingsRevision:_photoSettingsRevision,repository:_photosFor(),useAccountStorage:true):const SizedBox.shrink(),
-      _visitedTabs.contains(2)?MarketPricesPage(key:ValueKey('market-${user['email']}'),client:_client!,onAuthError:_handle,canManage:manage,email:'${user['email']??''}'):const SizedBox.shrink(),
+      _visitedTabs.contains(2)?MarketPricesPage(key:ValueKey('market-${user['email']}'),client:_client!,onAuthError:_handle,canManage:manage,email:'${user['email']??''}',isActive:_tab==2):const SizedBox.shrink(),
       _visitedTabs.contains(3)?IndustryNewsPage(key:ValueKey('news-${user['email']}'),client:_client!,onAuthError:_handle,email:'${user['email']??''}'):const SizedBox.shrink(),
       _visitedTabs.contains(4)?_SettingsPage(client:_client!,user:user,manage:manage,onAuthError:_handle,onPhotoCache:_openPhotoCache,onConnectionsChanged:(){if(mounted){setState(()=>_photoSettingsRevision++);}}):const SizedBox.shrink(),
     ]))])),bottomNavigationBar:DecoratedBox(decoration:const BoxDecoration(color:kHangyeolCanvas,border:Border(top:BorderSide(color:kHangyeolDivider,width:0.8))),child:NavigationBar(height:58,selectedIndex:_tab,onDestinationSelected:(value){FocusScope.of(context).unfocus();setState((){_visitedTabs.add(value);_tab=value;});},destinations:const [NavigationDestination(icon:Icon(Icons.table_chart_outlined),selectedIcon:Icon(Icons.table_chart),label:'ERP'),NavigationDestination(icon:Icon(Icons.photo_library_outlined),selectedIcon:Icon(Icons.photo_library),label:'작황 사진'),NavigationDestination(key:Key('open-market-prices'),icon:Icon(Icons.show_chart),selectedIcon:Icon(Icons.show_chart),label:'농산물 시세'),NavigationDestination(key:Key('open-industry-news'),icon:Icon(Icons.newspaper_outlined),selectedIcon:Icon(Icons.newspaper),label:'업계 뉴스'),NavigationDestination(icon:Icon(Icons.settings_outlined),selectedIcon:Icon(Icons.settings),label:'설정')])));

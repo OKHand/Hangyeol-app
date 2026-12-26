@@ -2,8 +2,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../demo/demo_erp.dart';
+
+Map<String, dynamic> _decodeUtf8JsonMap(Uint8List bytes) =>
+    jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+
 class PlatformAuthFailure implements Exception {
   PlatformAuthFailure(this.code,this.message);
   final String code,message;
@@ -33,32 +38,73 @@ class AppsScriptPlatformClient {
   final http.Client _http;
   String? _token;
   int _sessionGeneration=0, _cacheEpoch=0;
-  final _reads=<String,({DateTime expires,Map<String,dynamic> value,int size})>{};
-  final _pendingReads=<String,Future<Map<String,dynamic>>>{};
+  final _actionEpochs=<String,int>{};
+  final _reads=<String,({DateTime expires,Map<String,dynamic> value,int size,String action})>{};
+  final _pendingReads=<String,({String action,Future<Map<String,dynamic>> future})>{};
   String? get token=>_token;
   set token(String? value){if(value!=_token){_token=value;_sessionGeneration++;invalidateReadCache();}}
-  void invalidateReadCache(){_reads.clear();_pendingReads.clear();_cacheEpoch++;}
-  Map<String,dynamic> _copyRead(Map<String,dynamic> value)=>Map<String,dynamic>.from(jsonDecode(jsonEncode(value)) as Map);
+  void invalidateReadCache({String? action}){
+    if(action==null){
+      _reads.clear();
+      _pendingReads.clear();
+      _actionEpochs.clear();
+      _cacheEpoch++;
+      return;
+    }
+    _reads.removeWhere((_,entry)=>entry.action==action);
+    _pendingReads.removeWhere((_,entry)=>entry.action==action);
+    _actionEpochs[action]=(_actionEpochs[action]??0)+1;
+  }
+  static dynamic _cloneValue(dynamic value){
+    if(value is Map){
+      return <String,dynamic>{for(final e in value.entries)'${e.key}':_cloneValue(e.value)};
+    }
+    if(value is List){
+      return <dynamic>[for(final item in value)_cloneValue(item)];
+    }
+    return value;
+  }
+  static int _estimateSize(dynamic value){
+    if(value==null){return 4;}
+    if(value is String){return value.length*2+2;}
+    if(value is num||value is bool){return 8;}
+    if(value is List){
+      var sum=2;
+      for(final item in value){sum+=_estimateSize(item)+1;}
+      return sum;
+    }
+    if(value is Map){
+      var sum=2;
+      for(final e in value.entries){sum+='${e.key}'.length*2+4+_estimateSize(e.value);}
+      return sum;
+    }
+    return 16;
+  }
+  Map<String,dynamic> _copyRead(Map<String,dynamic> value)=>_cloneValue(value) as Map<String,dynamic>;
   Future<Map<String,dynamic>> readCached(String action,{Map<String,dynamic>? params,Duration ttl=const Duration(seconds:20),bool force=false}) async {
     if(!const {'photos.list','erp.suggestions'}.contains(action)){throw ArgumentError('Only read-only catalog requests may be cached');}
     if(token==null){throw PlatformAuthFailure('AUTH_REQUIRED','Google 로그인이 필요합니다.');}
-    if(force){invalidateReadCache();}
+    if(force){invalidateReadCache(action:action);}
     final key=jsonEncode([action,params??{}]);
     final cached=_reads.remove(key);
     if(cached!=null&&DateTime.now().isBefore(cached.expires)){_reads[key]=cached;return _copyRead(cached.value);}
-    final pending=_pendingReads[key];if(pending!=null){return _copyRead(await pending);}
-    final session=_sessionGeneration,epoch=_cacheEpoch;
+    final pending=_pendingReads[key];if(pending!=null){return _copyRead(await pending.future);}
+    final session=_sessionGeneration,epoch=_cacheEpoch,actionEpoch=_actionEpochs[action]??0;
     late Future<Map<String,dynamic>> work;
     work=call(action,params:params).then((value){
       if(session!=_sessionGeneration){throw PlatformAuthFailure('SESSION_CHANGED','계정이 변경되었습니다. 다시 조회해 주세요.');}
-      final size=jsonEncode(value).length;
-      if(epoch==_cacheEpoch&&size<=2000000){
-        _reads[key]=(expires:DateTime.now().add(ttl),value:_copyRead(value),size:size);
-        while(_reads.length>24||_reads.values.fold<int>(0,(sum,e)=>sum+e.size)>2000000){_reads.remove(_reads.keys.first);}
+      final size=_estimateSize(value);
+      if(epoch==_cacheEpoch&&(_actionEpochs[action]??0)==actionEpoch&&size<=2000000){
+        _reads[key]=(expires:DateTime.now().add(ttl),value:_copyRead(value),size:size,action:action);
+        var totalSize=_reads.values.fold<int>(0,(sum,e)=>sum+e.size);
+        while(_reads.length>24||totalSize>2000000){
+          final evicted=_reads.remove(_reads.keys.first);
+          if(evicted!=null){totalSize-=evicted.size;}
+        }
       }
       return value;
-    }).whenComplete((){if(identical(_pendingReads[key],work)){_pendingReads.remove(key);}});
-    _pendingReads[key]=work;return _copyRead(await work);
+    }).whenComplete((){if(identical(_pendingReads[key]?.future,work)){_pendingReads.remove(key);}});
+    _pendingReads[key]=(action:action,future:work);return _copyRead(await work);
   }
   static bool validApiUrl(Uri uri)=>uri.scheme=='https'&&uri.host=='script.google.com'&&RegExp(r'^/macros/s/[A-Za-z0-9_-]+/exec$').hasMatch(uri.path)&&uri.userInfo.isEmpty&&uri.query.isEmpty&&uri.fragment.isEmpty&&uri.port==443;
   String get storageKey=>'hangyeol.session.${sha256.convert(utf8.encode(url.toString()))}';
@@ -80,11 +126,17 @@ class AppsScriptPlatformClient {
       final chunks=BytesBuilder(copy:false);
       await for(final chunk in response.stream.timeout(timeout)){if(chunks.length+chunk.length>20*1024*1024){throw PlatformAuthFailure('RESULT_LIMIT','결과가 많습니다. 조회 조건을 좁혀 주세요.');}chunks.add(chunk);}
       if(response.statusCode!=200){throw PlatformAuthFailure('CONNECTION_FAILED','Apps Script 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');}
+      final rawBytes=chunks.takeBytes();
       Map<String,dynamic> value;
-      try{value=jsonDecode(utf8.decode(chunks.takeBytes())) as Map<String,dynamic>;}catch(_){throw PlatformAuthFailure('OWNER_ACTIVATION_REQUIRED','관리자의 최초 Google 읽기 권한 승인이 필요합니다.');}
+      try{
+        value=rawBytes.length>=64*1024
+          ?await compute(_decodeUtf8JsonMap,rawBytes)
+          :_decodeUtf8JsonMap(rawBytes);
+      }catch(_){throw PlatformAuthFailure('OWNER_ACTIVATION_REQUIRED','관리자의 최초 Google 읽기 권한 승인이 필요합니다.');}
       if(value['ok']!=true){final error=value['error'] as Map<String,dynamic>?;throw PlatformAuthFailure(error?['code'] as String? ?? 'REQUEST_FAILED',error?['message'] as String? ?? '요청을 완료하지 못했습니다.');}
       if(authenticated&&token!=startingToken){throw PlatformAuthFailure('SESSION_CHANGED','계정이 변경되었습니다. 다시 조회해 주세요.');}
-      if(const {'photos.upload','photos.update','photos.updateMany','photos.setup','photos.configure','photos.retry','photos.farmCreate','photos.visitCreate','photos.classify','discord.sync','staff'}.contains(action)){invalidateReadCache();}
+      if(action=='staff'){invalidateReadCache();}
+      else if(const {'photos.upload','photos.update','photos.updateMany','photos.setup','photos.configure','photos.retry','photos.farmCreate','photos.visitCreate','photos.classify','discord.sync'}.contains(action)){invalidateReadCache(action:'photos.list');}
       return Map<String,dynamic>.from(value['result'] as Map);
     } on PlatformAuthFailure catch(error) {if(const {'AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED','IDENTITY_CHANGED'}.contains(error.code)){invalidateReadCache();}rethrow;} catch(_){throw PlatformAuthFailure('CONNECTION_FAILED','인터넷 연결을 확인하고 다시 시도해 주세요.');}
   }

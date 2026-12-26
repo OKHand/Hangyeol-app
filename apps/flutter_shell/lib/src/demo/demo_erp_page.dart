@@ -174,18 +174,50 @@ class DemoMultiField extends StatefulWidget {
   State<DemoMultiField> createState() => _DemoMultiFieldState();
 }
 class _DemoMultiFieldState extends State<DemoMultiField> {
+  static final _commaSplitRe = RegExp('[,，]');
+  static final _chosungOnlyRe = RegExp(r'^[ㄱ-ㅎ]+$');
   final _focus = FocusNode();
   String _typed = '';
+  List<String>? _lastOptionsRef;
+  List<DemoIndexedSuggestion> _indexed = const [];
+
+  void _syncIndex() {
+    if (identical(_lastOptionsRef, widget.options)) return;
+    _lastOptionsRef = widget.options;
+    _indexed = widget.options.map(DemoIndexedSuggestion.new).toList(growable: false);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncIndex();
+  }
+
+  @override
+  void didUpdateWidget(covariant DemoMultiField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncIndex();
+  }
+
   @override
   void dispose() { _focus.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => RawAutocomplete<String>(textEditingController: widget.controller, focusNode: _focus,
     optionsBuilder: (value) {
-      final query = value.text.split(RegExp('[,，]')).last;
-      final selected = demoTokens(value.text);
-      return widget.options.where((v) => !selected.contains(v) && demoMatchesSuggestion(v, query)).take(15);
+      _syncIndex();
+      final normQuery = demoNormalize(value.text.split(_commaSplitRe).last);
+      final isChosung = normQuery.isNotEmpty && _chosungOnlyRe.hasMatch(normQuery);
+      final selected = demoTokens(value.text).toSet();
+      final out = <String>[];
+      for (final item in _indexed) {
+        if (!selected.contains(item.raw) && item.matchesNormalized(normQuery, isChosung)) {
+          out.add(item.raw);
+          if (out.length >= 15) break;
+        }
+      }
+      return out;
     },
-    onSelected: (name) { final previous = _typed.split(RegExp('[,，]'))..removeLast(); widget.controller.text = "${[...previous.map((s) => s.trim()).where((s) => s.isNotEmpty), name].join(', ')}, "; widget.controller.selection = TextSelection.collapsed(offset: widget.controller.text.length); _typed = widget.controller.text; },
+    onSelected: (name) { final previous = _typed.split(_commaSplitRe)..removeLast(); widget.controller.text = "${[...previous.map((s) => s.trim()).where((s) => s.isNotEmpty), name].join(', ')}, "; widget.controller.selection = TextSelection.collapsed(offset: widget.controller.text.length); _typed = widget.controller.text; },
     fieldViewBuilder: (context, controller, focus, submit) => TextField(key: Key('demo-${widget.fieldKey}'), controller: controller, focusNode: focus, onTapOutside: (_) => focus.unfocus(), onChanged: (value) => _typed = value, onTap: () => _typed = controller.text, onSubmitted: (_) { _typed = controller.text; submit(); }, style: const TextStyle(fontSize: 14, color: kHangyeolInk), decoration: InputDecoration(labelText: widget.label, hintText: widget.hint, filled: true, fillColor: kHangyeolSurface, isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kHangyeolPrimary, width: 1.4)), suffixIcon: IconButton(tooltip: '${widget.label} 지우기', onPressed: () { controller.clear(); _typed = ''; }, icon: const Icon(Icons.clear, size: 16)))),
     optionsViewBuilder: (context, select, options) => Padding(padding: const EdgeInsets.only(bottom: 12), child: Material(color: kHangyeolCanvas, elevation: 4, borderRadius: BorderRadius.circular(12), child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 160), child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: options.map((name) => ListTile(dense: true, title: Text(name, style: const TextStyle(fontSize: 14)), onTap: () => select(name))).toList())))),
   );

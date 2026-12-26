@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../serverless/client.dart';
 import 'market_setup.dart';
 import '../ui/hangyeol_theme.dart';
+
+final _kgPackRe=RegExp(r'^(\d+(?:\.\d+)?)\s*(kg|g)(?:\s*[가-힣A-Za-z]+)?$',caseSensitive:false);
+final _moneyCommaRe=RegExp(r'(\d)(?=(\d{3})+(?!\d))');
 
 /// 매일 오전 8시(KST)를 기준으로 시세 일일 갱신 주기를 식별하는 날짜 키(`YYYY-MM-DD`).
 String marketDailyCycleKey(DateTime utcOrLocal) {
@@ -89,7 +93,7 @@ const marketDefaultItems=<List<String>>[
 const marketSampleDate='2026-11-10';
 double? _parseKg(String? pack){
   if(pack==null){return null;}
-  final m=RegExp(r'^(\d+(?:\.\d+)?)\s*(kg|g)(?:\s*[가-힣A-Za-z]+)?$',caseSensitive:false).firstMatch(pack.trim());
+  final m=_kgPackRe.firstMatch(pack.trim());
   if(m==null){return null;}
   final v=double.tryParse(m.group(1)!)??0;
   return v<=0?null:(m.group(2)!.toLowerCase()=='g'?v/1000:v);
@@ -124,7 +128,7 @@ Map<String,dynamic> marketSample(String product,{String? label}){
     'quotes':quotes,'trend':trend,'monthlyTrend':monthlyTrend,
   };
 }
-String marketMoney(num value)=>value.round().toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'),(m)=>'${m[1]},');
+String marketMoney(num value)=>value.round().toString().replaceAllMapped(_moneyCommaRe,(m)=>'${m[1]},');
 String marketDay(DateTime d)=>'${d.year}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
 
 class MarketPricesPage extends StatefulWidget {
@@ -137,6 +141,7 @@ class MarketPricesPage extends StatefulWidget {
     this.cacheDirectory,
     this.now,
     this.enablePrefetch=true,
+    this.isActive=true,
   });
   final bool canManage;
   final AppsScriptPlatformClient? client;
@@ -145,15 +150,18 @@ class MarketPricesPage extends StatefulWidget {
   final Directory? cacheDirectory;
   final DateTime Function()? now;
   final bool enablePrefetch;
+  final bool isActive;
   @override
   State<MarketPricesPage> createState()=>_MarketPricesPageState();
 }
 class _MarketPricesPageState extends State<MarketPricesPage> {
   static const _quoteChunkSize=30;
+  static const _initialQuoteRenderLimit=50;
   late String _product,_marketCode;
   String _customLabel='',_market='',_error='',_codeError='',_largeFilter='',_searchQuery='';
   Map<String,String>? _codeParams;
   final _searchController=TextEditingController();
+  final _scrollController=ScrollController();
   final Map<String,Map<String,dynamic>> _memoryCache={};
   final Set<String> _prefetchedKeys={};
   late List<Map<String,String>> _catalogue;
@@ -161,13 +169,14 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
   late bool _sample;
   late DateTime _date;
   Map<String,dynamic>? _data;
-  bool _loading=false,_loadingSummary=false,_loadingMoreQuotes=false,_loadingTrend=false,_loadingMonthly=false,_syncingCodes=false,_showGrades=false,_fromCache=false,_supportsStagedLoading=false,_prefetching=false,_dirResolved=false;
+  bool _loading=false,_loadingSummary=false,_loadingMoreQuotes=false,_loadingTrend=false,_loadingMonthly=false,_syncingCodes=false,_showGrades=false,_fromCache=false,_supportsStagedLoading=false,_prefetching=false,_dirResolved=false,_catalogueExpanded=false;
   Directory? _resolvedDir;
-  int _generation=0,_trendLoadedBatches=0,_totalTrendBatches=3,_prefetchDone=0,_prefetchTotal=0,_prefetchToken=0,_loadedTrendDays=0,_writesSincePrune=0;
+  int _generation=0,_trendLoadedBatches=0,_totalTrendBatches=3,_prefetchDone=0,_prefetchTotal=0,_prefetchToken=0,_loadedTrendDays=0,_writesSincePrune=0,_renderedQuoteLimit=_initialQuoteRenderLimit;
   int? _nextCodeStart=1;
   @override
   void initState(){
     super.initState();
+    _scrollController.addListener(_onQuoteScroll);
     final prefs=MarketPreferences.current;
     _product= prefs.defaultProduct;
     _marketCode=prefs.defaultMarketCode;
@@ -178,6 +187,20 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     final kst=_now().add(const Duration(hours:9));
     _date=DateTime(kst.year,kst.month,kst.day);
     _load();
+  }
+  void _onQuoteScroll(){
+    if(!_scrollController.hasClients||!mounted){return;}
+    final totalQuotes=(_data?['quotes'] as List?)?.length??0;
+    if(_renderedQuoteLimit<totalQuotes&&_scrollController.position.extentAfter<700){
+      setState(()=>_renderedQuoteLimit=math.min(totalQuotes,_renderedQuoteLimit+50));
+    }
+  }
+  @override
+  void didUpdateWidget(covariant MarketPricesPage oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(!oldWidget.isActive&&widget.isActive&&!_sample&&_data!=null&&!_loading&&!_loadingSummary&&!_loadingMoreQuotes&&!_prefetching){
+      unawaited(_startBackgroundPrefetch(marketDay(_date),marketDailyCycleKey(_now())));
+    }
   }
   DateTime _now()=>(widget.now??DateTime.now)().toUtc();
   String _cacheKey(String product,String dateStr)=>'$_marketCode:$product:$dateStr';
@@ -204,10 +227,10 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     if(_supportsStagedLoading){return;}
     try{
       final dir=await _resolveCacheDir();
-      if(dir==null||!dir.existsSync()){return;}
+      if(dir==null||!await dir.exists()){return;}
       final f=File('${dir.path}${Platform.pathSeparator}_meta.json');
-      if(!f.existsSync()){return;}
-      final decoded=jsonDecode(f.readAsStringSync());
+      if(!await f.exists()){return;}
+      final decoded=jsonDecode(await f.readAsString());
       if(decoded is Map&&decoded['stagedSupported']==true&&mounted){_supportsStagedLoading=true;}
     }catch(_){}
   }
@@ -216,19 +239,19 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     try{
       final dir=await _resolveCacheDir();
       if(dir==null){return;}
-      if(!dir.existsSync()){dir.createSync(recursive:true);}
+      if(!await dir.exists()){await dir.create(recursive:true);}
       final f=File('${dir.path}${Platform.pathSeparator}_meta.json');
-      f.writeAsStringSync(jsonEncode({'stagedSupported':true}),flush:true);
+      await f.writeAsString(jsonEncode({'stagedSupported':true}),flush:true);
     }catch(_){}
   }
 
   Future<Map<String,dynamic>?> _readDiskCache(String cacheKey) async {
     try{
       final dir=await _resolveCacheDir();
-      if(dir==null||!dir.existsSync()){return null;}
+      if(dir==null||!await dir.exists()){return null;}
       final f=File('${dir.path}${Platform.pathSeparator}${_fileNameFor(cacheKey)}');
-      if(!f.existsSync()){return null;}
-      final decoded=jsonDecode(f.readAsStringSync());
+      if(!await f.exists()){return null;}
+      final decoded=jsonDecode(await f.readAsString());
       return decoded is Map<String,dynamic>?decoded:Map<String,dynamic>.from(decoded as Map);
     }catch(_){return null;}
   }
@@ -237,22 +260,25 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     try{
       final dir=await _resolveCacheDir();
       if(dir==null){return;}
-      if(!dir.existsSync()){dir.createSync(recursive:true);}
+      if(!await dir.exists()){await dir.create(recursive:true);}
       final f=File('${dir.path}${Platform.pathSeparator}${_fileNameFor(cacheKey)}');
-      f.writeAsStringSync(jsonEncode(entry),flush:true);
+      await f.writeAsString(jsonEncode(entry),flush:true);
       _writesSincePrune++;
       if(_writesSincePrune<20){return;}
       _writesSincePrune=0;
       final files=<({File file,DateTime modified})>[];
-      for(final ent in dir.listSync(followLinks:false)){
+      await for(final ent in dir.list(followLinks:false)){
         if(ent is File&&ent.path.endsWith('.json')&&!ent.path.endsWith('${Platform.pathSeparator}_meta.json')){
-          files.add((file:ent,modified:ent.statSync().modified));
+          try{
+            final st=await ent.stat();
+            files.add((file:ent,modified:st.modified));
+          }catch(_){}
         }
       }
       if(files.length>120){
         files.sort((a,b)=>a.modified.compareTo(b.modified));
         for(final old in files.take(files.length-120)){
-          try{old.file.deleteSync();}catch(_){}
+          try{await old.file.delete();}catch(_){}
         }
       }
     }catch(_){}
@@ -292,6 +318,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
   Future<void> _load({bool forceRefresh=false}) async {
     final generation=++_generation;
     _prefetchToken++;
+    _renderedQuoteLimit=_initialQuoteRenderLimit;
     final prefs=MarketPreferences.current;
     final dateStr=_sample?marketSampleDate:marketDay(_date);
     final currentCycle=marketDailyCycleKey(_now());
@@ -677,7 +704,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
   }
 
   Future<void> _startBackgroundPrefetch(String dateStr,String currentCycle) async {
-    if(_sample||widget.client==null||!widget.enablePrefetch||!_supportsStagedLoading){return;}
+    if(_sample||widget.client==null||!widget.enablePrefetch||!widget.isActive||!_supportsStagedLoading){return;}
     final dir=await _resolveCacheDir();
     if(dir==null){return;}
     final prefs=MarketPreferences.current;
@@ -690,7 +717,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     ];
     final pending=<String>[];
     for(final key in orderedVisible){
-      if(!mounted||token!=_prefetchToken){return;}
+      if(!mounted||token!=_prefetchToken||!widget.isActive){return;}
       final cKey=_cacheKey(key,dateStr);
       final cached=_memoryCache[cKey]??await _readDiskCache(cKey);
       if(!_isEntryFresh(cached,key,dateStr,currentCycle,prefs)){pending.add(key);}
@@ -699,11 +726,15 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
       _prefetchedKeys.add(runKey);
       return;
     }
-    if(!mounted||token!=_prefetchToken){return;}
+    if(!mounted||token!=_prefetchToken||!widget.isActive){return;}
     setState((){_prefetching=true;_prefetchDone=0;_prefetchTotal=pending.length;});
     final batches=_buildTrendBatches(prefs.trendDays);
+    var completedAll=true;
     for(final prod in pending){
-      if(!mounted||token!=_prefetchToken){break;}
+      if(!mounted||token!=_prefetchToken||!widget.isActive){
+        completedAll=false;
+        break;
+      }
       try{
         final baseParams=<String,dynamic>{
           'product':prod,
@@ -724,7 +755,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
           :Future<Map<String,dynamic>?>.value(null);
 
         final results=await Future.wait<dynamic>([sumFuture,trendFuture,monthlyFuture]);
-        if(!mounted||token!=_prefetchToken){break;}
+        if(!mounted||token!=_prefetchToken){completedAll=false;break;}
         final sumRes=Map<String,dynamic>.from(results[0] as Map);
         final trendBatches=results[1] as List<Map<String,dynamic>>;
         final monthlyRes=results[2] as Map<String,dynamic>?;
@@ -740,7 +771,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
         final seenIds={for(final q in quotes)'${q['id']}'};
         var nextPage=sumRes['summaryOnly']==true?((sumRes['nextPage'] as int?)??1):((sumRes['nextPage'] as int?)??0);
         var truncated=sumRes['truncated']==true;
-        while(nextPage>0&&mounted&&token==_prefetchToken){
+        while(nextPage>0&&mounted&&token==_prefetchToken&&widget.isActive){
           final pageRes=await widget.client!.call('market.prices',params:{...baseParams,'progressive':true,'page':nextPage,'chunkSize':100});
           if(!mounted||token!=_prefetchToken){break;}
           for(final q in List<Map<String,dynamic>>.from(pageRes['quotes'] as List? ?? [])){
@@ -749,7 +780,10 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
           truncated=pageRes['truncated']==true;
           nextPage=(pageRes['nextPage'] as int?)??0;
         }
-        if(!mounted||token!=_prefetchToken){break;}
+        if(!mounted||token!=_prefetchToken||nextPage>0){
+          completedAll=false;
+          break;
+        }
         final fullData=<String,dynamic>{
           ...sumRes,
           'quotes':quotes,
@@ -767,7 +801,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
       if(mounted&&token==_prefetchToken){setState(()=>_prefetchDone++);}
     }
     if(mounted&&token==_prefetchToken){
-      _prefetchedKeys.add(runKey);
+      if(completedAll){_prefetchedKeys.add(runKey);}
       setState(()=>_prefetching=false);
     }
   }
@@ -832,7 +866,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     }
   }
   @override
-  void dispose(){_generation++;_searchController.dispose();super.dispose();}
+  void dispose(){_generation++;_scrollController.removeListener(_onQuoteScroll);_scrollController.dispose();_searchController.dispose();super.dispose();}
   Map<String,dynamic> _computeSummary(List<Map<String,dynamic>> visible){
     final serverSummary=_data?['summary'] is Map?Map<String,dynamic>.from(_data!['summary'] as Map):null;
     if(_market.isEmpty&&serverSummary!=null&&serverSummary['settlementSource']!=null){return serverSummary;}
@@ -959,7 +993,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
               if(_loadingTrend)const Padding(padding:EdgeInsets.only(top:4),child:LinearProgressIndicator(minHeight:2)),
               if(chartPoints.isNotEmpty)...[
                 const SizedBox(height:6),
-                SizedBox(height:150,child:CustomPaint(painter:_MarketTrendPainter(points:chartPoints))),
+                RepaintBoundary(child:SizedBox(height:150,child:CustomPaint(painter:_MarketTrendPainter(points:chartPoints)))),
               ],
             ]),
           ),
@@ -1010,7 +1044,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
         if(_loadingMonthly)const Padding(padding:EdgeInsets.only(top:4),child:LinearProgressIndicator(minHeight:2)),
         if(mPoints.isNotEmpty)...[
           const SizedBox(height:6),
-          SizedBox(height:150,child:CustomPaint(painter:_MarketTrendPainter(points:mPoints,lineColor:kHangyeolPrimary,gridColor:const Color(0xffd6e2ec)))),
+          RepaintBoundary(child:SizedBox(height:150,child:CustomPaint(painter:_MarketTrendPainter(points:mPoints,lineColor:kHangyeolPrimary,gridColor:const Color(0xffd6e2ec))))),
           if(minVal!=null&&maxVal!=null)Padding(
             padding:const EdgeInsets.only(top:4),
             child:Text('최근 ${mPoints.length}개월 평균 범위: 최저 ${marketMoney(minVal)}$unitLabel · 최고 ${marketMoney(maxVal)}$unitLabel',textAlign:TextAlign.center,style:const TextStyle(fontSize:11,color:kHangyeolMuted)),
@@ -1019,7 +1053,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
       ]),
     );
   }
-  Widget _catalogueSection(){
+  List<Widget> _buildExpandedCatalogueChildren(){
     final lclasses=<String,String>{for(final item in _catalogue)item['large']!:item['largeName']!};
     final q=_searchQuery.trim().toLowerCase();
     final filtered=_catalogue.where((item){
@@ -1029,56 +1063,77 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     }).toList();
     final byMid=<String,List<Map<String,String>>>{};
     for(final item in filtered){byMid.putIfAbsent('${item['large']}:${item['mid']}',()=>[]).add(item);}
+    final midEntries=byMid.entries.toList(growable:false);
+    return [
+      const Align(alignment:Alignment.centerLeft,child:Text('공영도매시장 선택 (도매시장 코드 API)',style:TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolInk))),
+      const SizedBox(height:4),
+      SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+        for(final m in _markets)Padding(padding:const EdgeInsets.only(right:6),child:hangyeolChoicePill(
+          key:ValueKey('market-whsal-${m['code']}'),
+          label:'${m['name']}',
+          selected:_marketCode==m['code'],
+          onSelected:_loading?null:(_){setState(()=>_marketCode=m['code']!);_load();},
+        )),
+      ])),
+      const SizedBox(height:8),
+      Padding(padding:const EdgeInsets.only(bottom:8),child:Row(children:[
+        Expanded(child:TextField(key:const Key('market-item-search'),controller:_searchController,onChanged:(v)=>setState(()=>_searchQuery=v),decoration:InputDecoration(labelText:'품목·품종·코드 검색',hintText:'예: 오이, 호박, 수박, 대파, 청양, 대저, 08:03',filled:true,fillColor:kHangyeolSurface,isDense:true,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolBorder)),enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolBorder)),focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolPrimary,width:1.4)),suffixIcon:_searchQuery.isEmpty?const Icon(Icons.search,color:kHangyeolInk):IconButton(icon:const Icon(Icons.clear,color:kHangyeolInk),onPressed:(){_searchController.clear();setState(()=>_searchQuery='');})))),
+        if(widget.client!=null)...[
+          const SizedBox(width:8),
+          OutlinedButton.icon(key:const Key('market-sync-codes'),onPressed:_syncingCodes||_loading?null:_syncCatalogue,icon:const Icon(Icons.sync,size:16),label:Text(_syncingCodes?'불러오는 중…':'품목 코드 API')),
+        ],
+      ])),
+      if(_codeError.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(_codeError,style:TextStyle(fontSize:12,color:Theme.of(context).colorScheme.error))),
+      SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+        Padding(padding:const EdgeInsets.only(right:6),child:FilterChip(showCheckmark:false,shape:const StadiumBorder(),side:BorderSide(color:_largeFilter.isEmpty?kHangyeolPrimary:kHangyeolChipBorder),selectedColor:kHangyeolPrimary,backgroundColor:kHangyeolChipUnselected,labelStyle:TextStyle(fontSize:12,fontWeight:_largeFilter.isEmpty?FontWeight.w700:FontWeight.w600,color:_largeFilter.isEmpty?Colors.white:kHangyeolInk),label:Text('전체 부류',style:TextStyle(fontSize:12,fontWeight:_largeFilter.isEmpty?FontWeight.w700:FontWeight.w600,color:_largeFilter.isEmpty?Colors.white:kHangyeolInk)),selected:_largeFilter.isEmpty,onSelected:(_)=>setState(()=>_largeFilter=''))),
+        for(final entry in lclasses.entries)Padding(padding:const EdgeInsets.only(right:6),child:FilterChip(showCheckmark:false,shape:const StadiumBorder(),side:BorderSide(color:_largeFilter==entry.key?kHangyeolPrimary:kHangyeolChipBorder),selectedColor:kHangyeolPrimary,backgroundColor:kHangyeolChipUnselected,labelStyle:TextStyle(fontSize:12,fontWeight:_largeFilter==entry.key?FontWeight.w700:FontWeight.w600,color:_largeFilter==entry.key?Colors.white:kHangyeolInk),label:Text('${entry.value}(${entry.key})',style:TextStyle(fontSize:12,fontWeight:_largeFilter==entry.key?FontWeight.w700:FontWeight.w600,color:_largeFilter==entry.key?Colors.white:kHangyeolInk)),selected:_largeFilter==entry.key,onSelected:(_)=>setState(()=>_largeFilter=_largeFilter==entry.key?'':entry.key))),
+      ])),
+      const SizedBox(height:8),
+      ConstrainedBox(constraints:const BoxConstraints(maxHeight:260),child:ListView.builder(shrinkWrap:true,itemCount:midEntries.length,itemBuilder:(context,idx){
+        final group=midEntries[idx];
+        return Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('${group.value.first['largeName']} > ${group.value.first['midName']} (${group.key})',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolInk)),
+          const SizedBox(height:4),
+          Wrap(spacing:6,runSpacing:4,children:[
+            ActionChip(key:ValueKey('market-code-${group.key}'),shape:const StadiumBorder(),side:const BorderSide(color:Color(0xff9fc2ae)),backgroundColor:const Color(0xffdcece3),labelStyle:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolPrimary),label:Text('${group.value.first['midName']} 전체',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolPrimary)),onPressed:_loading?null:()=>_selectCode(large:group.value.first['large']!,mid:group.value.first['mid']!,midName:group.value.first['midName']!)),
+            for(final item in group.value)ActionChip(key:ValueKey('market-code-${item['id']}'),shape:const StadiumBorder(),side:const BorderSide(color:Color(0xffc6d4cc)),backgroundColor:const Color(0xffedf2ef),labelStyle:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:kHangyeolInk),label:Text('${item['goodName']} (${item['small']})',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:kHangyeolInk)),onPressed:_loading?null:()=>_selectCode(large:item['large']!,mid:item['mid']!,midName:item['midName']!,small:item['small']!,goodName:item['goodName']!)),
+          ]),
+        ]));
+      })),
+    ];
+  }
+  Widget _catalogueSection(){
     final currentMarketName=_markets.firstWhere((m)=>m['code']==_marketCode,orElse:()=>{'name':'서울가락'})['name'];
     return ExpansionTile(
       key:const Key('market-catalogue-panel'),
       tilePadding:EdgeInsets.zero,
       shape:const Border(),
       collapsedShape:const Border(),
+      onExpansionChanged:(open)=>setState(()=>_catalogueExpanded=open),
       title:Text('품목·도매시장 코드 전체 선택 (${_catalogue.length}개)',style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600,color:kHangyeolInk)),
       subtitle:Text('[$currentMarketName] ${_customLabel.isEmpty?(marketProducts[_product]??_product):'$_customLabel ($_product)'}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
-      children:[
-        const Align(alignment:Alignment.centerLeft,child:Text('공영도매시장 선택 (도매시장 코드 API)',style:TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolInk))),
-        const SizedBox(height:4),
-        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
-          for(final m in _markets)Padding(padding:const EdgeInsets.only(right:6),child:hangyeolChoicePill(
-            key:ValueKey('market-whsal-${m['code']}'),
-            label:'${m['name']}',
-            selected:_marketCode==m['code'],
-            onSelected:_loading?null:(_){setState(()=>_marketCode=m['code']!);_load();},
-          )),
-        ])),
-        const SizedBox(height:8),
-        Padding(padding:const EdgeInsets.only(bottom:8),child:Row(children:[
-          Expanded(child:TextField(key:const Key('market-item-search'),controller:_searchController,onChanged:(v)=>setState(()=>_searchQuery=v),decoration:InputDecoration(labelText:'품목·품종·코드 검색',hintText:'예: 오이, 호박, 수박, 대파, 청양, 대저, 08:03',filled:true,fillColor:kHangyeolSurface,isDense:true,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolBorder)),enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolBorder)),focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolPrimary,width:1.4)),suffixIcon:_searchQuery.isEmpty?const Icon(Icons.search,color:kHangyeolInk):IconButton(icon:const Icon(Icons.clear,color:kHangyeolInk),onPressed:(){_searchController.clear();setState(()=>_searchQuery='');})))),
-          if(widget.client!=null)...[
-            const SizedBox(width:8),
-            OutlinedButton.icon(key:const Key('market-sync-codes'),onPressed:_syncingCodes||_loading?null:_syncCatalogue,icon:const Icon(Icons.sync,size:16),label:Text(_syncingCodes?'불러오는 중…':'품목 코드 API')),
-          ],
-        ])),
-        if(_codeError.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(_codeError,style:TextStyle(fontSize:12,color:Theme.of(context).colorScheme.error))),
-        SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
-          Padding(padding:const EdgeInsets.only(right:6),child:FilterChip(showCheckmark:false,shape:const StadiumBorder(),side:BorderSide(color:_largeFilter.isEmpty?kHangyeolPrimary:kHangyeolChipBorder),selectedColor:kHangyeolPrimary,backgroundColor:kHangyeolChipUnselected,labelStyle:TextStyle(fontSize:12,fontWeight:_largeFilter.isEmpty?FontWeight.w700:FontWeight.w600,color:_largeFilter.isEmpty?Colors.white:kHangyeolInk),label:Text('전체 부류',style:TextStyle(fontSize:12,fontWeight:_largeFilter.isEmpty?FontWeight.w700:FontWeight.w600,color:_largeFilter.isEmpty?Colors.white:kHangyeolInk)),selected:_largeFilter.isEmpty,onSelected:(_)=>setState(()=>_largeFilter=''))),
-          for(final entry in lclasses.entries)Padding(padding:const EdgeInsets.only(right:6),child:FilterChip(showCheckmark:false,shape:const StadiumBorder(),side:BorderSide(color:_largeFilter==entry.key?kHangyeolPrimary:kHangyeolChipBorder),selectedColor:kHangyeolPrimary,backgroundColor:kHangyeolChipUnselected,labelStyle:TextStyle(fontSize:12,fontWeight:_largeFilter==entry.key?FontWeight.w700:FontWeight.w600,color:_largeFilter==entry.key?Colors.white:kHangyeolInk),label:Text('${entry.value}(${entry.key})',style:TextStyle(fontSize:12,fontWeight:_largeFilter==entry.key?FontWeight.w700:FontWeight.w600,color:_largeFilter==entry.key?Colors.white:kHangyeolInk)),selected:_largeFilter==entry.key,onSelected:(_)=>setState(()=>_largeFilter=_largeFilter==entry.key?'':entry.key))),
-        ])),
-        const SizedBox(height:8),
-        ConstrainedBox(constraints:const BoxConstraints(maxHeight:260),child:ListView(shrinkWrap:true,children:[
-          for(final group in byMid.entries)Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text('${group.value.first['largeName']} > ${group.value.first['midName']} (${group.key})',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolInk)),
-            const SizedBox(height:4),
-            Wrap(spacing:6,runSpacing:4,children:[
-              ActionChip(key:ValueKey('market-code-${group.key}'),shape:const StadiumBorder(),side:const BorderSide(color:Color(0xff9fc2ae)),backgroundColor:const Color(0xffdcece3),labelStyle:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolPrimary),label:Text('${group.value.first['midName']} 전체',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:kHangyeolPrimary)),onPressed:_loading?null:()=>_selectCode(large:group.value.first['large']!,mid:group.value.first['mid']!,midName:group.value.first['midName']!)),
-              for(final item in group.value)ActionChip(key:ValueKey('market-code-${item['id']}'),shape:const StadiumBorder(),side:const BorderSide(color:Color(0xffc6d4cc)),backgroundColor:const Color(0xffedf2ef),labelStyle:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:kHangyeolInk),label:Text('${item['goodName']} (${item['small']})',style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:kHangyeolInk)),onPressed:_loading?null:()=>_selectCode(large:item['large']!,mid:item['mid']!,midName:item['midName']!,small:item['small']!,goodName:item['goodName']!)),
-            ]),
-          ])),
-        ])),
-      ],
+      children:_catalogueExpanded?_buildExpandedCatalogueChildren():const [],
     );
   }
+  Widget _quoteCard(Map<String,dynamic> row)=>Container(
+    key:ValueKey('market-quote-${row['id']}'),
+    decoration:const BoxDecoration(color:kHangyeolCanvas,border:Border(bottom:BorderSide(color:kHangyeolDivider,width:0.8))),
+    padding:const EdgeInsets.symmetric(horizontal:4,vertical:10),
+    child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(row['market'] as String,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:13,color:kHangyeolInk)),
+      Text('${row['productName']} · ${row['grade']} · ${row['package']}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
+      const SizedBox(height:2),
+      Text('${marketMoney(row['price'] as num)}원${row['priceBasis']=='unconfirmed'?' (제공가격)':' / ${row['package']}'}',style:const TextStyle(fontSize:18,fontWeight:FontWeight.w700,color:kHangyeolInk)),
+      if(row['pricePerKg'] is num)Text('kg당 ${marketMoney(row['pricePerKg'] as num)}원',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
+      if(row['company'] is String)Text('${row['company']} · ${row['auctionTime']??''}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
+      Text('거래 수량 ${row['quantity']??'미제공'}${row['quantityUnitConfirmed']==false?' (단위 미확인)':''} · ${row['date']}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
+    ]),
+  );
   @override
   Widget build(BuildContext context){
     final rows=List<Map<String,dynamic>>.from(_data?['quotes'] as List? ?? []),markets=rows.map((r)=>r['market'] as String).toSet().toList()..sort();
     final visible=rows.where((r)=>_market.isEmpty||r['market']==_market).toList();
+    final shownCount=math.min(visible.length,_renderedQuoteLimit);
     final stamp=DateTime.tryParse(_data?['fetchedAt'] as String? ?? '')?.toLocal();
     final visibleChips=MarketPreferences.current.visibleProducts;
     return Scaffold(
@@ -1093,7 +1148,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
           IconButton(key:const Key('market-refresh'),tooltip:'시세 다시 조회',onPressed:_loading||_loadingSummary?null:()=>_load(forceRefresh:true),icon:const Icon(Icons.refresh)),
         ],
       ),
-      body:SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(12,6,12,48),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      body:SafeArea(child:SingleChildScrollView(controller:_scrollController,padding:const EdgeInsets.fromLTRB(12,6,12,48),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Wrap(spacing:6,runSpacing:4,children:[
           for(final entry in marketProducts.entries)
             if(visibleChips.contains(entry.key)||_product==entry.key)
@@ -1105,7 +1160,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
         if(_loading)const LinearProgressIndicator(minHeight:2),
         if(_error.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_error,key:const Key('market-error'),style:TextStyle(color:Theme.of(context).colorScheme.error))),
         if(_data!=null)...[
-          DropdownButtonFormField<String>(key:ValueKey('market-filter-$_product-$_sample'),initialValue:_market,isExpanded:true,decoration:InputDecoration(labelText:'시장 선택',filled:true,fillColor:kHangyeolSurface,isDense:true,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none),enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none)),items:[const DropdownMenuItem(value:'',child:Text('조회된 시장 전체')),for(final name in markets)DropdownMenuItem(value:name,child:Text(name))],onChanged:(v)=>setState(()=>_market=v??'')),
+          DropdownButtonFormField<String>(key:ValueKey('market-filter-$_product-$_sample'),initialValue:_market,isExpanded:true,decoration:InputDecoration(labelText:'시장 선택',filled:true,fillColor:kHangyeolSurface,isDense:true,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none),enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none)),items:[const DropdownMenuItem(value:'',child:Text('조회된 시장 전체')),for(final name in markets)DropdownMenuItem(value:name,child:Text(name))],onChanged:(v)=>setState((){_market=v??'';_renderedQuoteLimit=_initialQuoteRenderLimit;})),
           _dashboardSection(visible),
           Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text('${_data!['source']}\n${stamp==null?(_loadingSummary?'조회 시각 확인 중…':'조회 시각 미상'):'조회 시각 ${marketDay(stamp)} ${stamp.hour.toString().padLeft(2,'0')}:${stamp.minute.toString().padLeft(2,'0')}'}${_fromCache?' · 저장본 표시 (매일 08시 갱신)':(_data!['cached']==true?' · 서버 캐시':'')}',style:const TextStyle(fontSize:12,color:kHangyeolMuted))),
           if(_prefetching)Padding(padding:const EdgeInsets.only(bottom:4),child:Text('다른 품목 시세 미리 불러오는 중… ($_prefetchDone/$_prefetchTotal)',style:const TextStyle(fontSize:11,color:kHangyeolPrimary))),
@@ -1116,20 +1171,12 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
           ],
           if(visible.isEmpty&&!_loadingMoreQuotes)Padding(padding:const EdgeInsets.all(16),child:Text(_data!['truncated']==true?'조회한 일부 거래에서 해당 품목을 찾지 못했습니다. 전체 거래에 자료가 없다는 의미는 아닙니다.':'해당 거래일의 자료가 없습니다. 휴장·수집 지연일 수 있으니 다른 날짜도 확인하세요.')),
           if(visible.isNotEmpty)const Divider(height:1,color:kHangyeolDivider),
-          for(final row in visible)Container(
-            key:ValueKey('market-quote-${row['id']}'),
-            decoration:const BoxDecoration(color:kHangyeolCanvas,border:Border(bottom:BorderSide(color:kHangyeolDivider,width:0.8))),
-            padding:const EdgeInsets.symmetric(horizontal:4,vertical:10),
-            child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-              Text(row['market'] as String,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:13,color:kHangyeolInk)),
-              Text('${row['productName']} · ${row['grade']} · ${row['package']}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
-              const SizedBox(height:2),
-              Text('${marketMoney(row['price'] as num)}원${row['priceBasis']=='unconfirmed'?' (제공가격)':' / ${row['package']}'}',style:const TextStyle(fontSize:18,fontWeight:FontWeight.w700,color:kHangyeolInk)),
-              if(row['pricePerKg'] is num)Text('kg당 ${marketMoney(row['pricePerKg'] as num)}원',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
-              if(row['company'] is String)Text('${row['company']} · ${row['auctionTime']??''}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
-              Text('거래 수량 ${row['quantity']??'미제공'}${row['quantityUnitConfirmed']==false?' (단위 미확인)':''} · ${row['date']}',style:const TextStyle(fontSize:12,color:kHangyeolMuted)),
-            ]),
-          ),
+          for(var i=0;i<shownCount;i++)_quoteCard(visible[i]),
+          if(shownCount<visible.length)
+            TextButton(
+              onPressed:()=>setState(()=>_renderedQuoteLimit=math.min(visible.length,_renderedQuoteLimit+50)),
+              child:Text('경락가 더 보기 (${shownCount}/${visible.length}건)'),
+            ),
         ],
       ]))),
     );
@@ -1163,6 +1210,7 @@ class _MarketTrendPainter extends CustomPainter {
       final label=marketMoney((yMax*ratio).round());
       final tp=TextPainter(text:TextSpan(text:label,style:const TextStyle(fontSize:10,color:Color(0xff52685c))),textDirection:TextDirection.ltr)..layout();
       tp.paint(canvas,Offset(leftPad-tp.width-6,y-tp.height/2));
+      tp.dispose();
     }
     final coords=<Offset>[];
     final labelStep=points.length>8?2:1;
@@ -1173,6 +1221,7 @@ class _MarketTrendPainter extends CustomPainter {
       if(i%labelStep==0||i==points.length-1){
         final tp=TextPainter(text:TextSpan(text:points[i].label,style:const TextStyle(fontSize:10,color:Color(0xff52685c))),textDirection:TextDirection.ltr)..layout();
         tp.paint(canvas,Offset(x-tp.width/2,topPad+chartH+6));
+        tp.dispose();
       }
     }
     if(coords.length>1){
@@ -1188,5 +1237,5 @@ class _MarketTrendPainter extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(covariant _MarketTrendPainter oldDelegate)=>oldDelegate.points!=points||oldDelegate.lineColor!=lineColor||oldDelegate.gridColor!=gridColor;
+  bool shouldRepaint(covariant _MarketTrendPainter oldDelegate)=>!listEquals(oldDelegate.points,points)||oldDelegate.lineColor!=lineColor||oldDelegate.gridColor!=gridColor;
 }

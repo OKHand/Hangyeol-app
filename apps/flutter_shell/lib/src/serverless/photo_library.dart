@@ -6,11 +6,13 @@ import 'photo_repository.dart';
 
 /// Admin-only catalogue. Authorization is also enforced by every server route.
 class PhotoLibraryPage extends StatefulWidget {
-  const PhotoLibraryPage({super.key,required this.client,required this.repository,required this.onAuthError,required this.openPhoto});
+  const PhotoLibraryPage({super.key,required this.client,required this.repository,required this.onAuthError,required this.openPhoto,this.openPhotoCheckModified,this.onModified});
   final AppsScriptPlatformClient client;
   final PhotoRepository repository;
   final Future<void> Function(Object) onAuthError;
   final Future<void> Function(Map<String,dynamic>) openPhoto;
+  final Future<bool> Function(Map<String,dynamic>)? openPhotoCheckModified;
+  final VoidCallback? onModified;
   @override
   State<PhotoLibraryPage> createState()=>_PhotoLibraryPageState();
 }
@@ -33,12 +35,24 @@ class _PhotoLibraryPageState extends State<PhotoLibraryPage> {
     if(_busy){return;}setState((){_busy=true;_error='';_notice='';});
     try{await action();}catch(e){await _fail(e);}finally{if(mounted){setState(()=>_busy=false);}}
   }
+  Map<String,dynamic> _photoListParams({bool more=false})=>{'refresh':true,'offset':more?_next??0:0,
+    if(_needsReview)'review':'needs_review',if(_farmId.isNotEmpty)'farmId':_farmId,if(_visitId.isNotEmpty)'visitId':_visitId};
   Future<void> _reload()=>_work(() async {
-    final library=await widget.client.call('photos.library');
-    final jobs=await widget.client.call('discord.jobs');
+    final results=await Future.wait<Map<String,dynamic>>([
+      widget.client.call('photos.library'),
+      widget.client.call('discord.jobs'),
+      widget.client.call('photos.list',params:_photoListParams()),
+    ]);
     if(!mounted){return;}
-    setState((){_farms=_records(library['farms']);_setJobs(jobs);_selected.clear();});
-    await _loadPhotos();
+    final library=results[0],jobs=results[1],photoRes=results[2];
+    setState((){
+      _farms=_records(library['farms']);
+      _setJobs(jobs);
+      _selected.clear();
+      _photos={for(final p in _records(photoRes['photos']))p['id'] as String:p}.values.toList();
+      _total=photoRes['total'] as int? ?? 0;
+      _next=photoRes['nextOffset'] as int?;
+    });
   });
   List<Map<String,dynamic>> _records(dynamic value)=>List<Map<String,dynamic>>.from(value as List? ?? []);
   void _setJobs(Map<String,dynamic> data,{bool more=false}){
@@ -46,27 +60,28 @@ class _PhotoLibraryPageState extends State<PhotoLibraryPage> {
     _counts=Map<String,dynamic>.from(data['counts'] as Map? ?? {});_settings=Map<String,dynamic>.from(data['settings'] as Map? ?? {});
   }
   Future<void> _loadPhotos({bool more=false}) async {
-    final result=await widget.client.call('photos.list',params:{'refresh':true,'offset':more?_next??0:0,
-      if(_needsReview)'review':'needs_review',if(_farmId.isNotEmpty)'farmId':_farmId,if(_visitId.isNotEmpty)'visitId':_visitId});
+    final result=await widget.client.call('photos.list',params:_photoListParams(more:more));
     if(!mounted){return;}
     setState((){_photos={for(final p in [if(more)..._photos,..._records(result['photos'])])p['id'] as String:p}.values.toList();_total=result['total'] as int? ?? 0;_next=result['nextOffset'] as int?;});
   }
   Future<void> _collect()=>_work(() async {
-    final result=await widget.client.call('discord.sync');if(!mounted){return;}
+    final result=await widget.client.call('discord.sync');
+    widget.onModified?.call();
+    if(!mounted){return;}
     setState((){_setJobs(result);_notice=result['discoveryError'] as String? ?? '';if(_notice.isEmpty){_notice='수집 상태를 갱신했습니다. 대기 중인 사진은 계속 수집을 눌러 주세요.';}});
     await _loadPhotos();
   });
   Future<void> _create(String kind) async {
     final result=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>_LibraryCreatePage(client:widget.client,kind:kind,farms:_farms,onAuthError:widget.onAuthError)));
-    if(result==true&&mounted){await _reload();}
+    if(result==true){widget.onModified?.call();if(mounted){await _reload();}}
   }
   Future<void> _classify() async {
     final result=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>_ClassifyPage(client:widget.client,photos:_selected.values.toList(),farms:_farms,onAuthError:widget.onAuthError)));
-    if(result==true&&mounted){await _reload();}
+    if(result==true){widget.onModified?.call();if(mounted){await _reload();}}
   }
   Future<void> _connect() async {
     final result=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>_DiscordConnectPage(client:widget.client,settings:_settings,onAuthError:widget.onAuthError)));
-    if(result==true&&mounted){await _reload();}
+    if(result==true){widget.onModified?.call();if(mounted){await _reload();}}
   }
   void _toggle(Map<String,dynamic> photo){
     final id=photo['id'] as String;
@@ -98,7 +113,12 @@ class _PhotoLibraryPageState extends State<PhotoLibraryPage> {
         title:Row(children:[SizedBox(width:48,height:48,child:_LibraryThumb(repository:widget.repository,photo:p)),const SizedBox(width:8),
           Expanded(child:Text('${(p['farm'] as String? ?? '').isEmpty?'농가 미입력':p['farm']} · ${(p['crop'] as String? ?? '').isEmpty?'작물 미입력':p['crop']}',maxLines:2,overflow:TextOverflow.ellipsis))]),
         subtitle:Text('${p['date']==''?'촬영일 미상':p['date']} · ${p['source']=='discord'?'Discord 수집':'앱 등록'}',style:const TextStyle(fontSize:11)),
-        trailing:IconButton(tooltip:'사진 상세',onPressed:_busy?null:() async {await widget.openPhoto(p);if(mounted){await _reload();}},icon:const Icon(Icons.open_in_full,size:18)));
+        trailing:IconButton(tooltip:'사진 상세',onPressed:_busy?null:() async {
+          var edited=true;
+          if(widget.openPhotoCheckModified!=null){edited=await widget.openPhotoCheckModified!(p);}
+          else{await widget.openPhoto(p);}
+          if(edited&&mounted){await _reload();}
+        },icon:const Icon(Icons.open_in_full,size:18)));
     })),
   ]);
   Widget _farmList()=>ListView(padding:const EdgeInsets.fromLTRB(12,12,12,48),children:[
@@ -122,7 +142,7 @@ class _PhotoLibraryPageState extends State<PhotoLibraryPage> {
     for(final job in _jobs)ListTile(dense:true,contentPadding:EdgeInsets.zero,
       title:Text(job['filename'] as String? ?? '사진',maxLines:1,overflow:TextOverflow.ellipsis),
       subtitle:Text('${job['duplicate']==true?'중복 파일 · 기존 사진 연결':const {'stored':'저장 완료','pending':'수집 대기','failed':'수집 실패','unavailable':'원본 없음','unsupported':'지원하지 않는 파일'}[job['state']]??job['state']}\n${job['error']??''}',style:const TextStyle(fontSize:11)),
-      trailing:const {'failed','unavailable'}.contains(job['state'])?TextButton(onPressed:_busy||_settings['configured']!=true?null:()=>_work(() async {final result=await widget.client.call('discord.retry',params:{'id':job['id']});if(mounted){setState(()=>_setJobs(result));}}),child:const Text('재시도 대기')):null),
+      trailing:const {'failed','unavailable'}.contains(job['state'])?TextButton(onPressed:_busy||_settings['configured']!=true?null:()=>_work(() async {final result=await widget.client.call('discord.retry',params:{'id':job['id']});widget.onModified?.call();if(mounted){setState(()=>_setJobs(result));}}),child:const Text('재시도 대기')):null),
     if(_nextJobs!=null)TextButton(onPressed:_busy?null:()=>_work(() async {final result=await widget.client.call('discord.jobs',params:{'offset':_nextJobs});if(mounted){setState(()=>_setJobs(result,more:true));}}),child:const Text('기록 더 보기')),
   ]);
   @override
@@ -144,7 +164,7 @@ class _LibraryThumb extends StatefulWidget {
 class _LibraryThumbState extends State<_LibraryThumb> {
   late final Future<Uint8List?> _bytes=widget.repository.thumbnail(widget.photo);
   @override
-  Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(future:_bytes,builder:(context,snapshot)=>snapshot.data==null?const Icon(Icons.photo_outlined):Image.memory(snapshot.data!,fit:BoxFit.cover,errorBuilder:(_,error,stack)=>const Icon(Icons.broken_image_outlined)));
+  Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(future:_bytes,builder:(context,snapshot)=>snapshot.data==null?const Icon(Icons.photo_outlined):Image.memory(snapshot.data!,fit:BoxFit.cover,cacheWidth:120,errorBuilder:(_,error,stack)=>const Icon(Icons.broken_image_outlined)));
 }
 
 class _FarmVisits extends StatefulWidget {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -37,7 +38,9 @@ class IndustryNewsPage extends StatefulWidget {
 class _IndustryNewsPageState extends State<IndustryNewsPage> {
   static const _tracks=['전체','작물·품종','업계·경쟁사','병해충·작황','수입·검역·통관','정책·R&D·수출'];
   final _searchController=TextEditingController();
+  Timer? _searchDebounce;
   List<Map<String,dynamic>> _articles=[];
+  final Map<String,String> _searchIndex={};
   List<Map<String,dynamic>> _sources=[];
   String _selectedTrack='전체';
   String _query='';
@@ -46,7 +49,17 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
   bool _cached=false;
   String _fetchedAt='';
   String _cycleKey='';
+  File? _resolvedFile;
+  bool _fileResolved=false;
   final _expandedRelated=<String>{};
+
+  void _rebuildSearchIndex(List<Map<String,dynamic>> items){
+    _searchIndex.clear();
+    for(final a in items){
+      final id='${a['id']??''}';
+      _searchIndex[id]='${a['title']} ${a['facts']} ${a['source']} ${(a['crops'] as List? ?? []).join(' ')}'.toLowerCase();
+    }
+  }
 
   @override
   void initState(){
@@ -56,6 +69,7 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
 
   @override
   void dispose(){
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -73,22 +87,25 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
 
   Future<File?> _resolveCacheFile() async {
     if (widget.cacheFile != null) { return widget.cacheFile; }
-    if (widget.email.isEmpty) { return null; }
+    if (_fileResolved) { return _resolvedFile; }
+    if (widget.email.isEmpty) { _fileResolved = true; return null; }
     try {
       final dir = await getApplicationDocumentsDirectory();
       final key = sha256.convert(utf8.encode('${widget.client.storageKey}:${widget.email}')).toString();
       final newsDir = Directory('${dir.path}${Platform.pathSeparator}hangyeol_news');
       if (!await newsDir.exists()) { await newsDir.create(recursive: true); }
-      return File('${newsDir.path}${Platform.pathSeparator}$key.json');
+      _resolvedFile = File('${newsDir.path}${Platform.pathSeparator}$key.json');
     } catch (_) {
-      return null;
+      _resolvedFile = null;
     }
+    _fileResolved = true;
+    return _resolvedFile;
   }
 
   Future<Map<String, dynamic>?> _readDiskCache() async {
     try {
       final file = await _resolveCacheFile();
-      if (file == null) { return null; }
+      if (file == null || !await file.exists()) { return null; }
       final raw = await file.readAsString();
       final decoded = jsonDecode(raw);
       return decoded is Map<String, dynamic> ? decoded : Map<String, dynamic>.from(decoded as Map);
@@ -119,15 +136,30 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
       if (!refresh) {
         final disk = await _readDiskCache();
         if (!mounted) { return; }
-        if (disk != null && disk['cycleKey'] == currentCycle && disk['articles'] is List) {
-          setState((){
-            _articles=List<Map<String,dynamic>>.from((disk['articles'] as List).map((e)=>Map<String,dynamic>.from(e as Map)));
-            _sources=List<Map<String,dynamic>>.from((disk['sources'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)));
-            _cached=true;
-            _fetchedAt='${disk['fetchedAt']??''}';
-            _cycleKey=currentCycle;
-          });
-          return;
+        if (disk != null && disk['articles'] is List) {
+          final diskArticles=List<Map<String,dynamic>>.from((disk['articles'] as List).map((e)=>Map<String,dynamic>.from(e as Map)));
+          final diskSources=List<Map<String,dynamic>>.from((disk['sources'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)));
+          if (disk['cycleKey'] == currentCycle) {
+            _rebuildSearchIndex(diskArticles);
+            setState((){
+              _articles=diskArticles;
+              _sources=diskSources;
+              _cached=true;
+              _fetchedAt='${disk['fetchedAt']??''}';
+              _cycleKey=currentCycle;
+            });
+            return;
+          }
+          // Stale-while-revalidate: show previous cycle's cached articles immediately while fetching fresh cycle
+          if (_articles.isEmpty && diskArticles.isNotEmpty) {
+            _rebuildSearchIndex(diskArticles);
+            setState((){
+              _articles=diskArticles;
+              _sources=diskSources;
+              _cached=true;
+              _fetchedAt='${disk['fetchedAt']??''}';
+            });
+          }
         }
       }
       final data=await widget.client.call('news.list',params:refresh?const {'refresh':true}:const {});
@@ -135,6 +167,7 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
       final nextArticles=List<Map<String,dynamic>>.from((data['articles'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)));
       final nextSources=List<Map<String,dynamic>>.from((data['sources'] as List? ?? []).map((e)=>Map<String,dynamic>.from(e as Map)));
       final nextFetchedAt='${data['fetchedAt']??_now().toIso8601String()}';
+      _rebuildSearchIndex(nextArticles);
       setState((){
         _articles=nextArticles;
         _sources=nextSources;
@@ -142,7 +175,7 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
         _fetchedAt=nextFetchedAt;
         _cycleKey=currentCycle;
       });
-      await _writeDiskCache(currentCycle);
+      unawaited(_writeDiskCache(currentCycle));
     }catch(error){
       await _handleError(error);
     }finally{
@@ -156,7 +189,10 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
     try{
       await widget.client.call('news.feedback',params:{'id':id,'title':'${article['title']??''}','reason':'관련 없음'});
       if(!mounted){return;}
-      setState(()=>_articles.removeWhere((a)=>'${a['id']}'==id));
+      setState((){
+        _articles.removeWhere((a)=>'${a['id']}'==id);
+        _searchIndex.remove(id);
+      });
       await _writeDiskCache(_cycleKey.isNotEmpty?_cycleKey:newsDailyCycleKey(_now()));
       if(!mounted){return;}
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('관련 없는 기사로 기록해 목록에서 제외했습니다.')));
@@ -185,13 +221,25 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
     return '$mm.$dd $hh:$min';
   }
 
+  void _onSearchChanged(String value){
+    _searchDebounce?.cancel();
+    if(value.isEmpty){
+      setState(()=>_query='');
+      return;
+    }
+    _searchDebounce=Timer(const Duration(milliseconds:120),(){
+      if(mounted&&_query!=value){setState(()=>_query=value);}
+    });
+  }
+
   @override
   Widget build(BuildContext context){
     final q=_query.trim().toLowerCase();
     final visible=_articles.where((a){
       if(_selectedTrack!='전체'&&'${a['track']}'!=_selectedTrack){return false;}
       if(q.isEmpty){return true;}
-      final hay='${a['title']} ${a['facts']} ${a['source']} ${(a['crops'] as List? ?? []).join(' ')}'.toLowerCase();
+      final id='${a['id']??''}';
+      final hay=_searchIndex[id]??'${a['title']} ${a['facts']} ${a['source']} ${(a['crops'] as List? ?? []).join(' ')}'.toLowerCase();
       return hay.contains(q);
     }).toList();
     final okSources=_sources.where((s)=>s['enabled']==true&&'${s['lastError']??''}'.isEmpty).length;
@@ -215,7 +263,7 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
           child:TextField(
             key:const Key('news-search'),
             controller:_searchController,
-            onChanged:(v)=>setState(()=>_query=v),
+            onChanged:_onSearchChanged,
             decoration:InputDecoration(
               labelText:'제목·작물·매체 검색',
               hintText:'예: 토마토, 바이러스, 품종',
@@ -226,9 +274,9 @@ class _IndustryNewsPageState extends State<IndustryNewsPage> {
               enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:BorderSide.none),
               focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(12),borderSide:const BorderSide(color:kHangyeolPrimary,width:1.4)),
               prefixIcon:const Icon(Icons.search,size:19,color:kHangyeolMuted),
-              suffixIcon:_query.isEmpty
+              suffixIcon:_searchController.text.isEmpty&&_query.isEmpty
                 ?null
-                :IconButton(icon:const Icon(Icons.clear,size:18),onPressed:(){_searchController.clear();setState(()=>_query='');}),
+                :IconButton(icon:const Icon(Icons.clear,size:18),onPressed:(){_searchDebounce?.cancel();_searchController.clear();setState(()=>_query='');}),
             ),
           ),
         ),

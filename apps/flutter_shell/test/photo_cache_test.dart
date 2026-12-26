@@ -106,5 +106,27 @@ void main(){
     expect(await loading,galleryPng());expect((await repository.cacheStats()).files,0);
     await repository.thumbnail(galleryPhoto(0));expect(calls,2);expect((await repository.cacheStats()).files,1);
   });
+  test('photo mutations invalidate photos.list without evicting erp.suggestions cache',() async {
+    var photoListCalls=0,erpSuggestionCalls=0;
+    final client=AppsScriptPlatformClient(Uri.parse(endpoint),client:MockClient((request)async{
+      final body=jsonDecode(request.body) as Map;
+      final action=body['action'] as String;
+      if(action=='photos.list'){photoListCalls++;return answer({'photos':[{'id':'p-$photoListCalls'}]});}
+      if(action=='erp.suggestions'){erpSuggestionCalls++;return answer({'customer':['가명A종묘']});}
+      if(action=='photos.upload'){return answer({'photo':{'id':'p-new'}});}
+      return answer({});
+    }))..token='a'*64;
+    addTearDown(client.close);
+    await client.readCached('photos.list');
+    await client.suggestions();
+    expect(photoListCalls,1);
+    expect(erpSuggestionCalls,1);
 
+    await client.call('photos.upload');
+    await client.readCached('photos.list');
+    await client.suggestions();
+    expect(photoListCalls,2);
+    expect(erpSuggestionCalls,1);
+  });
 }
+

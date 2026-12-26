@@ -25,6 +25,10 @@ class _ErpReportViewState extends State<ErpReportView> {
   static const double _minRowHeight = 36;
   static const double _cellPaddingX = 12;
 
+  static const int _windowThreshold = 80;
+  static const double _overscanNaturalPx = 900;
+  static const int _windowQuantum = 10;
+
   final _activeCellKey = GlobalKey();
   final _headerHorizontal = ScrollController();
   final _horizontal = ScrollController();
@@ -34,9 +38,16 @@ class _ErpReportViewState extends State<ErpReportView> {
   final _findText = TextEditingController();
   List<double> _colWidths = const [];
   List<double> _rowHeights = const [];
+  List<double> _rowOffsets = const [0];
+  Uint8List _numericCells = Uint8List(0);
+  int _dataRowCount = 0;
   double _naturalWidth = 0;
   double _naturalBodyHeight = 0;
   double _zoom = 1;
+  double _lastScale = 1;
+  double _lastViewportHeight = 600;
+  int _windowStart = 0;
+  int _windowEnd = 0;
   bool _fitWidth = false, _findOpen = false, _syncingHorizontal = false;
   List<({int row, int column})> _matches = [];
   Set<({int row, int column})> _matchingCells = {};
@@ -47,6 +58,7 @@ class _ErpReportViewState extends State<ErpReportView> {
     super.initState();
     _horizontal.addListener(_syncHeaderFromBody);
     _headerHorizontal.addListener(_syncBodyFromHeader);
+    _vertical.addListener(_onVerticalScroll);
     _computeMetrics();
   }
 
@@ -62,6 +74,7 @@ class _ErpReportViewState extends State<ErpReportView> {
   void dispose() {
     _horizontal.removeListener(_syncHeaderFromBody);
     _headerHorizontal.removeListener(_syncBodyFromHeader);
+    _vertical.removeListener(_onVerticalScroll);
     _headerHorizontal.dispose();
     _horizontal.dispose();
     _vertical.dispose();
@@ -69,6 +82,49 @@ class _ErpReportViewState extends State<ErpReportView> {
     _findFocus.dispose();
     _findText.dispose();
     super.dispose();
+  }
+
+  int _rowAtOffset(double naturalY) {
+    if (_rowHeights.isEmpty || naturalY <= 0) return 0;
+    if (naturalY >= _naturalBodyHeight) return _rowHeights.length;
+    var lo = 0;
+    var hi = _rowHeights.length - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (_rowOffsets[mid + 1] <= naturalY) {
+        lo = mid + 1;
+      } else if (_rowOffsets[mid] > naturalY) {
+        hi = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+    return lo.clamp(0, _rowHeights.length);
+  }
+
+  (int, int) _computeWindowBounds(double scale, double viewportHeight) {
+    final total = widget.report.rows.length;
+    if (total <= _windowThreshold) return (0, total);
+    final effScale = scale > 0 ? scale : 1.0;
+    final scrollPx = _vertical.hasClients ? _vertical.offset : 0.0;
+    final minNaturalY = (scrollPx / effScale) - _overscanNaturalPx;
+    final maxNaturalY = ((scrollPx + viewportHeight) / effScale) + _overscanNaturalPx;
+    final rawStart = _rowAtOffset(minNaturalY);
+    final rawEnd = (_rowAtOffset(maxNaturalY) + 1).clamp(0, total);
+    final qStart = ((rawStart ~/ _windowQuantum) * _windowQuantum).clamp(0, total);
+    final qEnd = (((rawEnd + _windowQuantum - 1) ~/ _windowQuantum) * _windowQuantum).clamp(qStart, total);
+    return (qStart, qEnd);
+  }
+
+  void _onVerticalScroll() {
+    if (widget.report.rows.length <= _windowThreshold || !mounted) return;
+    final (nextStart, nextEnd) = _computeWindowBounds(_lastScale, _lastViewportHeight);
+    if (nextStart != _windowStart || nextEnd != _windowEnd) {
+      setState(() {
+        _windowStart = nextStart;
+        _windowEnd = nextEnd;
+      });
+    }
   }
 
   void _syncHeaderFromBody() {
@@ -101,65 +157,110 @@ class _ErpReportViewState extends State<ErpReportView> {
     });
   }
 
-  double _measureLineWidth(String text, TextStyle style) {
+  double _measureLineWidth(String text, TextStyle style, [Map<String, double>? cache]) {
     if (text.isEmpty) { return 0; }
+    if (cache != null) {
+      final cached = cache[text];
+      if (cached != null) return cached;
+    }
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    return painter.width;
+    final width = painter.width;
+    painter.dispose();
+    if (cache != null && cache.length < 4096) {
+      cache[text] = width;
+    }
+    return width;
   }
 
   void _computeMetrics() {
     final columns = widget.report.columns;
     final rows = widget.report.rows;
+    _dataRowCount = rows.where((r) => r.isNotEmpty && r.first != '[ 총 합 계 ]').length;
     if (columns.isEmpty) {
       _colWidths = const [];
       _rowHeights = const [];
+      _rowOffsets = const [0];
+      _numericCells = Uint8List(0);
       _naturalWidth = 0;
       _naturalBodyHeight = 0;
+      _windowStart = 0;
+      _windowEnd = 0;
       return;
     }
     const headingStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.bold);
     const cellStyle = TextStyle(fontSize: 12);
+    final headingCache = <String, double>{};
+    final cellWidthCache = <String, double>{};
     final maxTextWidths = List<double>.generate(
       columns.length,
-      (i) => _measureLineWidth(columns[i], headingStyle),
+      (i) => _measureLineWidth(columns[i], headingStyle, headingCache),
     );
     final heights = List<double>.filled(rows.length, _minRowHeight);
+    final offsets = List<double>.filled(rows.length + 1, 0);
+    final numericFlags = Uint8List(rows.length * columns.length);
     for (var r = 0; r < rows.length; r++) {
       final row = rows[r];
+      final rowBase = r * columns.length;
       var maxLines = 1;
       for (var c = 0; c < columns.length && c < row.length; c++) {
         final raw = row[c];
         if (raw.isEmpty) { continue; }
+        if (num.tryParse(raw.replaceAll(',', '')) != null) {
+          numericFlags[rowBase + c] = 1;
+        }
         if (raw.contains('\n')) {
           final lines = raw.split('\n');
           if (lines.length > maxLines) { maxLines = lines.length; }
           for (final line in lines) {
-            final w = _measureLineWidth(line, cellStyle);
+            final w = _measureLineWidth(line, cellStyle, cellWidthCache);
             if (w > maxTextWidths[c]) { maxTextWidths[c] = w; }
           }
         } else {
-          final w = _measureLineWidth(raw, cellStyle);
+          final w = _measureLineWidth(raw, cellStyle, cellWidthCache);
           if (w > maxTextWidths[c]) { maxTextWidths[c] = w; }
         }
       }
       if (maxLines > 1) {
         heights[r] = math.max(_minRowHeight, maxLines * 18.0 + 14.0);
       }
+      offsets[r + 1] = offsets[r] + heights[r];
     }
     _colWidths = maxTextWidths
         .map((w) => math.max(52.0, w.ceilToDouble() + _cellPaddingX * 2 + 8.0))
         .toList();
     _rowHeights = heights;
+    _rowOffsets = offsets;
+    _numericCells = numericFlags;
     _naturalWidth = _colWidths.fold(0.0, (sum, w) => sum + w);
-    _naturalBodyHeight = _rowHeights.fold(0.0, (sum, h) => sum + h);
+    _naturalBodyHeight = offsets.last;
+    final (ws, we) = _computeWindowBounds(_lastScale, _lastViewportHeight);
+    _windowStart = ws;
+    _windowEnd = we;
   }
 
   void _revealMatch() {
     final version = ++_revealVersion;
+    if (_findOpen && _matchIndex >= 0 && widget.report.rows.length > _windowThreshold) {
+      final targetRow = _matches[_matchIndex].row;
+      if (targetRow >= 0 && (targetRow < _windowStart || targetRow >= _windowEnd)) {
+        if (_vertical.hasClients) {
+          final effScale = _lastScale > 0 ? _lastScale : 1.0;
+          final targetPx = (_rowOffsets[targetRow] * effScale - _lastViewportHeight * 0.35)
+              .clamp(0.0, _vertical.position.maxScrollExtent)
+              .toDouble();
+          _vertical.jumpTo(targetPx);
+        }
+        final total = widget.report.rows.length;
+        setState(() {
+          _windowStart = (targetRow - 20).clamp(0, total);
+          _windowEnd = (targetRow + 30).clamp(_windowStart, total);
+        });
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || version != _revealVersion || !_findOpen || _matchIndex < 0) { return; }
       final cell = _activeCellKey.currentContext;
@@ -232,6 +333,12 @@ class _ErpReportViewState extends State<ErpReportView> {
   bool _active(int row, int column) => _matchIndex >= 0 &&
     _matches[_matchIndex] == (row: row, column: column);
 
+  bool _isNumericAt(int row, int column) {
+    if (row < 0) return false;
+    final idx = row * widget.report.columns.length + column;
+    return idx >= 0 && idx < _numericCells.length && _numericCells[idx] == 1;
+  }
+
   Widget _cell(String value, int row, int column, {bool heading = false}) {
     final active = _active(row, column);
     Widget text = Text(value, key: active ? const Key('erp-active-find-cell') : null,
@@ -242,12 +349,10 @@ class _ErpReportViewState extends State<ErpReportView> {
     text = Align(
       alignment: heading
           ? Alignment.centerLeft
-          : (num.tryParse(value.replaceAll(',', '')) == null
-              ? Alignment.centerLeft
-              : Alignment.centerRight),
+          : (_isNumericAt(row, column) ? Alignment.centerRight : Alignment.centerLeft),
       child: text,
     );
-    if (!_matchingCells.contains((row: row, column: column))) { return text; }
+    if (_matchingCells.isEmpty || !_matchingCells.contains((row: row, column: column))) { return text; }
     return DecoratedBox(key: active ? _activeCellKey : null,
       decoration: BoxDecoration(color: active ? const Color(0xffffd36a) : const Color(0xfffff0b3),
         border: active ? Border.all(color: const Color(0xff865c00), width: 2) : null), child: text);
@@ -276,48 +381,57 @@ class _ErpReportViewState extends State<ErpReportView> {
     ),
   );
 
-  Widget _bodyRows() => SizedBox(
-    width: _naturalWidth,
-    height: _naturalBodyHeight,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var r = 0; r < widget.report.rows.length; r++)
-          Material(
-            color: widget.report.rows[r].isNotEmpty && widget.report.rows[r].first == '[ 총 합 계 ]'
-                ? const Color(0xffdce9df)
-                : (r.isEven ? Colors.white : const Color(0xfff4f7f4)),
-            child: InkWell(
-              onTap: () => widget.onRowTap(widget.report.rows[r]),
-              child: Container(
-                width: _naturalWidth,
-                height: _rowHeights[r],
-                decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: kHangyeolDivider, width: 0.7)),
-                ),
-                child: Row(
-                  children: [
-                    for (var c = 0; c < widget.report.columns.length; c++)
-                      SizedBox(
-                        width: _colWidths[c],
-                        height: _rowHeights[r],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: _cellPaddingX),
-                          child: _cell(
-                            c < widget.report.rows[r].length ? widget.report.rows[r][c] : '',
-                            r,
-                            c,
+  Widget _bodyRows() {
+    final total = widget.report.rows.length;
+    final startRow = total <= _windowThreshold ? 0 : _windowStart.clamp(0, total);
+    final endRow = total <= _windowThreshold ? total : _windowEnd.clamp(startRow, total);
+    final topSpacer = startRow > 0 ? _rowOffsets[startRow] : 0.0;
+    final bottomSpacer = endRow < total ? math.max(0.0, _naturalBodyHeight - _rowOffsets[endRow]) : 0.0;
+    return SizedBox(
+      width: _naturalWidth,
+      height: _naturalBodyHeight,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (topSpacer > 0) SizedBox(width: _naturalWidth, height: topSpacer),
+          for (var r = startRow; r < endRow; r++)
+            Material(
+              color: widget.report.rows[r].isNotEmpty && widget.report.rows[r].first == '[ 총 합 계 ]'
+                  ? const Color(0xffdce9df)
+                  : (r.isEven ? Colors.white : const Color(0xfff4f7f4)),
+              child: InkWell(
+                onTap: () => widget.onRowTap(widget.report.rows[r]),
+                child: Container(
+                  width: _naturalWidth,
+                  height: _rowHeights[r],
+                  decoration: const BoxDecoration(
+                    border: Border(bottom: BorderSide(color: kHangyeolDivider, width: 0.7)),
+                  ),
+                  child: Row(
+                    children: [
+                      for (var c = 0; c < widget.report.columns.length; c++)
+                        SizedBox(
+                          width: _colWidths[c],
+                          height: _rowHeights[r],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: _cellPaddingX),
+                            child: _cell(
+                              c < widget.report.rows[r].length ? widget.report.rows[r][c] : '',
+                              r,
+                              c,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
-    ),
-  );
+          if (bottomSpacer > 0) SizedBox(width: _naturalWidth, height: bottomSpacer),
+        ],
+      ),
+    );
+  }
 
   Widget _findBar() => TextFieldTapRegion(child: Padding(
     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Column(children: [
@@ -409,6 +523,13 @@ class _ErpReportViewState extends State<ErpReportView> {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, viewport) {
     final scale = _fitWidth && _naturalWidth > 0
       ? math.min(1.0, viewport.maxWidth / _naturalWidth) : _zoom;
+    if (scale != _lastScale || viewport.maxHeight != _lastViewportHeight) {
+      _lastScale = scale;
+      _lastViewportHeight = viewport.maxHeight;
+      final (ws, we) = _computeWindowBounds(scale, viewport.maxHeight);
+      _windowStart = ws;
+      _windowEnd = we;
+    }
     final header = Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: SizedBox(width: double.infinity, child: Wrap(
@@ -445,7 +566,7 @@ class _ErpReportViewState extends State<ErpReportView> {
         decoration: BoxDecoration(color: kHangyeolSurface, borderRadius: BorderRadius.circular(12)),
         child: Text(widget.condition, style: const TextStyle(fontSize: 12, color: kHangyeolInk))),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-        Expanded(child: Text('결과 ${widget.report.rows.where((r) => r.isNotEmpty && r.first != '[ 총 합 계 ]').length}건${widget.online ? "" : " · 샘플 자료"}',
+        Expanded(child: Text('결과 $_dataRowCount건${widget.online ? "" : " · 샘플 자료"}',
           style: const TextStyle(fontSize: 12, color: kHangyeolMuted))),
         TextButton.icon(key: const Key('erp-open-find'), onPressed: widget.report.rows.isEmpty ? null : _openFind,
           icon: const Icon(Icons.search, size: 18), label: const Text('찾기')),

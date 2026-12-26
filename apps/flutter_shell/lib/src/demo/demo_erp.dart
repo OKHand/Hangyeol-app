@@ -1,14 +1,20 @@
 import 'demo_fixtures.g.dart';
 
+final _trailingZeroRe = RegExp(r'\.?0+$');
+final _thousandsCommaRe = RegExp(r'(\d)(?=(\d{3})+(?!\d))');
+final _whitespaceRe = RegExp(r'\s+');
+final _tokenSplitRe = RegExp('[,，]');
+final _csvFormulaLeadRe = RegExp(r'^[=+@\-]');
+
 String demoNumber(num value) {
   if (value.abs() < 0.000005) { return '0'; }
-  final raw = value.toStringAsFixed(5).replaceFirst(RegExp(r'\.?0+$'), '');
+  final raw = value.toStringAsFixed(5).replaceFirst(_trailingZeroRe, '');
   final parts = raw.split('.');
-  parts[0] = parts[0].replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+  parts[0] = parts[0].replaceAllMapped(_thousandsCommaRe, (m) => '${m[1]},');
   return parts.join('.');
 }
 String demoDay(DateTime value) => '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
-String demoNormalize(String text) => text.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+String demoNormalize(String text) => text.replaceAll(_whitespaceRe, '').toLowerCase();
 const _chosung = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
 final _chosungOnly = RegExp(r'^[ㄱ-ㅎ]+$');
 String demoChosung(String text) {
@@ -29,7 +35,20 @@ bool demoMatchesSuggestion(String candidate, String rawQuery) {
   if (normalized.contains(query)) { return true; }
   return _chosungOnly.hasMatch(query) && demoChosung(normalized).contains(query);
 }
-List<String> demoTokens(String text) => text.split(RegExp('[,，]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().toList();
+class DemoIndexedSuggestion {
+  DemoIndexedSuggestion(this.raw)
+      : normalized = demoNormalize(raw),
+        chosung = demoChosung(demoNormalize(raw));
+  final String raw;
+  final String normalized;
+  final String chosung;
+  bool matchesNormalized(String normQuery, bool isChosungQuery) {
+    if (normQuery.isEmpty) return true;
+    if (normalized.contains(normQuery)) return true;
+    return isChosungQuery && chosung.contains(normQuery);
+  }
+}
+List<String> demoTokens(String text) => text.split(_tokenSplitRe).map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().toList();
 const demoModes = ['입고', '출고', '통합', '요약', '집계', '재고'];
 const _rates = {'KRW': 1, 'USD': 1400, 'EUR': 1600, 'JPY': 9.5, 'CNY': 200};
 const _system = ['합계', '전기이월', '잔액조정', '입금', '출금'];
@@ -53,7 +72,7 @@ class DemoReport {
   final List<List<String>> rows;
   String csv() {
     String cell(String value) {
-      final safe = RegExp(r'^[=+@\-]').hasMatch(value) && num.tryParse(value.replaceAll(',', '')) == null ? "'$value" : value;
+      final safe = _csvFormulaLeadRe.hasMatch(value) && num.tryParse(value.replaceAll(',', '')) == null ? "'$value" : value;
       return '"${safe.replaceAll('"', '""')}"';
     }
     return [columns, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');

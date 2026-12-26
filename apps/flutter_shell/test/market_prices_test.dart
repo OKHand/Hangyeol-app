@@ -356,4 +356,49 @@ void addAdditionalMarketCacheTests() {
     expect(client.requests.length, greaterThan(callsBeforeNextDay));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('isActive=false pauses background crop prefetching until tab becomes active', (tester) async {
+    phone(tester);
+    MarketPreferences.current = MarketPreferences(visibleProducts: {'general-tomato', 'paprika'});
+    late Directory tempDir;
+    await tester.runAsync(() async {
+      tempDir = await Directory.systemTemp.createTemp('hangyeol-market-active-');
+    });
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    final client = _StagedMarketClient()..token = 'a' * 64;
+    addTearDown(client.close);
+
+    await tester.pumpWidget(MaterialApp(
+      home: MarketPricesPage(
+        client: client,
+        email: 'user@hangyeol.kr',
+        cacheDirectory: tempDir,
+        now: () => DateTime.utc(2026, 11, 20, 0, 0),
+        enablePrefetch: true,
+        isActive: false,
+      ),
+    ));
+    await _pumpIoAndSettle(tester);
+
+    // Current crop loads, but background prefetch for paprika does NOT fire while inactive
+    expect(client.requests.any((r) => r['product'] == 'paprika'), isFalse);
+
+    // Activating the Market tab resumes background prefetch for paprika
+    await tester.pumpWidget(MaterialApp(
+      home: MarketPricesPage(
+        client: client,
+        email: 'user@hangyeol.kr',
+        cacheDirectory: tempDir,
+        now: () => DateTime.utc(2026, 11, 20, 0, 0),
+        enablePrefetch: true,
+        isActive: true,
+      ),
+    ));
+    await _pumpIoAndSettle(tester);
+
+    expect(client.requests.any((r) => r['product'] == 'paprika'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }
+

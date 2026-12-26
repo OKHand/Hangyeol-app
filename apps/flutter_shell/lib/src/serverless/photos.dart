@@ -185,10 +185,29 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
     if(mounted&&token==widget.client.token){await _refresh(force:true);}
   }
   Future<void> _library() async {
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoLibraryPage(client:widget.client,repository:_repository,onAuthError:widget.onAuthError,openPhoto:(photo) async {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoDetailPage(photo:photo,repository:_repository,client:widget.client,canEdit:widget.canCreate,onAuthError:widget.onAuthError,onBrowse:_browse)));
-    })));
-    if(mounted){await _refresh(force:true);}
+    var modified=false;
+    Future<bool> openDetail(Map<String,dynamic> photo) async {
+      var detailModified=false;
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoDetailPage(
+        photo:photo,
+        repository:_repository,
+        client:widget.client,
+        canEdit:widget.canCreate,
+        onAuthError:widget.onAuthError,
+        onBrowse:_browse,
+        onModified:(){detailModified=true;modified=true;},
+      )));
+      return detailModified;
+    }
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoLibraryPage(
+      client:widget.client,
+      repository:_repository,
+      onAuthError:widget.onAuthError,
+      onModified:()=>modified=true,
+      openPhoto:(photo) async {await openDetail(photo);},
+      openPhotoCheckModified:openDetail,
+    )));
+    if(modified&&mounted){await _refresh(force:true);}
   }
   Future<void> _browse(String field,String value) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(
@@ -230,10 +249,11 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
   ])));
   Future<void> _view(Map<String,dynamic> photo) async {
     if(_viewing){return;}setState(()=>_viewing=true);
+    var modified=false;
     try{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoDetailPage(
       photo:photo,repository:_repository,client:widget.client,onAuthError:widget.onAuthError,onBrowse:_browse,
-      canEdit:widget.canCreate)));
-      if(mounted){await _refresh(force:true);}
+      canEdit:widget.canCreate,onModified:()=>modified=true)));
+      if(modified&&mounted){await _refresh(force:true);}
     }catch(e){await _fail(e);}finally{if(mounted){setState(()=>_viewing=false);}}
   }
   Future<void> _retry(Map<String,dynamic> photo) async {
@@ -353,7 +373,7 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
   )))]));}
 }
 class PhotoDetailPage extends StatefulWidget {
-  const PhotoDetailPage({super.key,required this.photo,required this.repository,required this.client,required this.canEdit,required this.onAuthError,this.onBrowse,this.onSaveToDevice});
+  const PhotoDetailPage({super.key,required this.photo,required this.repository,required this.client,required this.canEdit,required this.onAuthError,this.onBrowse,this.onSaveToDevice,this.onModified});
   final Map<String,dynamic> photo;
   final PhotoRepository repository;
   final AppsScriptPlatformClient client;
@@ -361,6 +381,7 @@ class PhotoDetailPage extends StatefulWidget {
   final Future<void> Function(String field,String value)? onBrowse;
   final Future<void> Function(Object) onAuthError;
   final Future<String?> Function(String fileName,String mime,Uint8List bytes)? onSaveToDevice;
+  final VoidCallback? onModified;
   @override
   State<PhotoDetailPage> createState()=>_PhotoDetailPageState();
 }
@@ -416,13 +437,17 @@ class _PhotoDetailPageState extends State<PhotoDetailPage> {
         return Map<String,dynamic>.from(result['photo'] as Map);
       }catch(e){await widget.onAuthError(e);rethrow;}
     })));
-    if(saved!=null&&mounted){setState(()=>_photo=saved);}
+    if(saved!=null){widget.onModified?.call();if(mounted){setState(()=>_photo=saved);}}
   }
   Widget _picture()=>ColoredBox(color:const Color(0xff14221d),child:FutureBuilder<Uint8List>(future:_image,builder:(context,snapshot){
     if(snapshot.hasError){return Center(child:TextButton.icon(onPressed:()=>setState(()=>_image=_load()),icon:const Icon(Icons.refresh),label:const Text('사진 다시 불러오기')));}
     if(snapshot.data==null){return const Center(child:CircularProgressIndicator());}
-    return InteractiveViewer(key:const Key('photo-detail-zoom'),minScale:1,maxScale:8,child:SizedBox.expand(child:Image.memory(snapshot.data!,key:const Key('photo-detail-image'),fit:BoxFit.contain,
-      errorBuilder:(context,error,stack)=>const Center(child:Text('이 기기에서 원본 형식을 지원하지 않습니다.',style:TextStyle(color:Colors.white))))));
+    return InteractiveViewer(key:const Key('photo-detail-zoom'),minScale:1,maxScale:8,child:SizedBox.expand(child:Image(
+      image:ResizeImage(MemoryImage(snapshot.data!),width:2048,allowUpscaling:false),
+      key:const Key('photo-detail-image'),
+      fit:BoxFit.contain,
+      errorBuilder:(context,error,stack)=>const Center(child:Text('이 기기에서 원본 형식을 지원하지 않습니다.',style:TextStyle(color:Colors.white))),
+    )));
   }));
   Widget _infoField(String field,String label){
     final value=(_photo[field] as String? ?? '').trim();
@@ -481,7 +506,7 @@ class _DraftThumbnailState extends State<_DraftThumbnail>{
   late final _bytes=widget.store.previewBytes(widget.id);
   @override
   Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(future:_bytes,builder:(context,snapshot)=>snapshot.data==null
-    ?const Icon(Icons.photo_outlined):Image.memory(snapshot.data!,fit:BoxFit.cover,errorBuilder:(context,error,stack)=>const Icon(Icons.photo_outlined)));
+    ?const Icon(Icons.photo_outlined):Image.memory(snapshot.data!,fit:BoxFit.cover,cacheWidth:120,errorBuilder:(context,error,stack)=>const Icon(Icons.photo_outlined)));
 }
 class _PhotoForm extends StatefulWidget {
   const _PhotoForm({required this.count,this.initial,this.onSave});final int count;

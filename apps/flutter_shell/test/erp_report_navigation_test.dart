@@ -175,4 +175,38 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('large >80-row report virtualizes offscreen rows and find jumps to deep offscreen match', (tester) async {
+    tester.view.physicalSize = const Size(520, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bigRows = List.generate(220, (r) => List.generate(10, (c) => '대량행 $r-$c'));
+    bigRows[195][7] = 'DEEP_TARGET_195';
+    final bigReport = DemoReport(List.generate(10, (i) => '열 $i'), bigRows);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ErpReportView(
+      report: bigReport, condition: '출고 · 대량 조회', online: true,
+      onBack: () {}, onRowTap: (_) {},
+    ))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('결과 220건'), findsOneWidget);
+    expect(find.text('대량행 0-0'), findsOneWidget);
+    // Deep offscreen row 195 is virtualized (not mounted yet)
+    expect(find.text('DEEP_TARGET_195'), findsNothing);
+
+    // Searching jumps the window to row 195 and reveals the cell inside the viewport
+    await tester.tap(find.byKey(const Key('erp-open-find')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('erp-find-input')), 'deep_target_195');
+    await tester.pumpAndSettle();
+
+    expect(find.text('1/1'), findsOneWidget);
+    expect(find.text('DEEP_TARGET_195'), findsOneWidget);
+    expectMatchVisible(tester);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
+

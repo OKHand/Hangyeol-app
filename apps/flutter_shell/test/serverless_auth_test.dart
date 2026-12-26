@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -112,4 +113,57 @@ void main(){
     expect(report.emptyMessage,'해당 기간의 출고 데이터가 없습니다.');
     client.close();
   });
+  testWidgets('cached user profile mounts ERP immediately, manual refresh bypasses 60s throttle, and logout empties vault',(tester)async{
+    final meGate=Completer<Map<String,dynamic>>();
+    var meCalls=0;
+    var nextRole='viewer';
+    var failNext=false;
+    final client=_ProgrammableUiClient(() async {
+      meCalls++;
+      if(meCalls==1){return meGate.future;}
+      if(failNext){throw PlatformAuthFailure('CONNECTION_FAILED','인터넷 연결을 확인하고 다시 시도해 주세요.');}
+      return {'email':'viewer@example.com','role':nextRole,'permissions':nextRole=='admin'?['erp.read','staff.manage']:['erp.read']};
+    });
+    final vault=_Vault()
+      ..values[client.storageKey]='cd'*32
+      ..values['${client.storageKey}.user']=jsonEncode({'email':'viewer@example.com','role':'viewer','permissions':['erp.read']});
+    await tester.pumpWidget(ServerlessApp(apiUrl:endpoint,client:client,vault:vault));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:50));
+    // Workspace is already visible before initial auth.me completes
+    expect(find.text('ERP 조회'),findsOneWidget);
+    expect(find.text('viewer@example.com · 조회자'),findsOneWidget);
+
+    meGate.complete({'email':'viewer@example.com','role':'viewer','permissions':['erp.read']});
+    await tester.pumpAndSettle();
+
+    // Manual toolbar refresh while offline surfaces error, and subsequent manual refresh within 60s recovers & clears banner
+    failNext=true;
+    await tester.tap(find.byTooltip('계정·권한 새로 확인'));
+    await tester.pumpAndSettle();
+    expect(meCalls,2);
+    expect(find.text('인터넷 연결을 확인하고 다시 시도해 주세요.'),findsOneWidget);
+
+    failNext=false;
+    nextRole='admin';
+    await tester.tap(find.byTooltip('계정·권한 새로 확인'));
+    await tester.pumpAndSettle();
+    expect(meCalls,3);
+    expect(find.text('viewer@example.com · 관리자'),findsOneWidget);
+    expect(find.text('인터넷 연결을 확인하고 다시 시도해 주세요.'),findsNothing);
+
+    await tester.tap(find.byTooltip('로그아웃'));
+    await tester.pumpAndSettle();
+    expect(vault.values,isEmpty);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    client.close();
+  });
+}
+
+class _ProgrammableUiClient extends _UiClient {
+  _ProgrammableUiClient(this._onMe);
+  final Future<Map<String,dynamic>> Function() _onMe;
+  @override
+  Future<Map<String,dynamic>> me()=>_onMe();
 }
