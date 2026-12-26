@@ -1175,7 +1175,7 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
           if(shownCount<visible.length)
             TextButton(
               onPressed:()=>setState(()=>_renderedQuoteLimit=math.min(visible.length,_renderedQuoteLimit+50)),
-              child:Text('경락가 더 보기 (${shownCount}/${visible.length}건)'),
+              child:Text('경락가 더 보기 ($shownCount/${visible.length}건)'),
             ),
         ],
       ]))),
