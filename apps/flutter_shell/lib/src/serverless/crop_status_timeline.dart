@@ -371,9 +371,9 @@ class _CropTimelineViewState extends State<CropTimelineView> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 초슬림 줌 + 범례 바 (1줄)
+            // 1줄: 줌 전환 바 (시즌전체 / 분기 / 월간 / 이동)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
               child: Row(
                 children: [
                   for (final entry in const [
@@ -428,30 +428,32 @@ class _CropTimelineViewState extends State<CropTimelineView> {
                         child: const Text('이동', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kHangyeolPrimary)),
                       ),
                     ),
-                  const Spacer(),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _legendDot(kStageShipColor, '출고'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageSowColor, '파종'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageSeedlingShipColor, '모종'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageTransplantColor, '정식'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageHarvestColor, '수확'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageCheckColor, '확인'),
-                          const SizedBox(width: 5),
-                          _legendDot(kStageEtcColor, '기타'),
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
+              ),
+            ),
+            // 2줄: 풀-폭 7색 무지개 범례 (모바일에서도 출고·파종·모종出·정식·수확~完·확인·기타 잘림 없이 전부 표시)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 1, 10, 4),
+              child: SingleChildScrollView(
+                key: const Key('timeline-legend-bar'),
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _legendDot(kStageShipColor, '출고'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageSowColor, '파종'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageSeedlingShipColor, '모종出'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageTransplantColor, '정식'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageHarvestColor, '수확~完'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageCheckColor, '확인'),
+                    const SizedBox(width: 8),
+                    _legendDot(kStageEtcColor, '기타'),
+                  ],
+                ),
               ),
             ),
             // 고정 월 캘린더 눈금자 (풀 폭!)
@@ -986,6 +988,7 @@ class _CropCalendarViewState extends State<CropCalendarView> {
         i.seedlingShipDate,
         i.transplantDate,
         i.harvestDate,
+        i.harvestEndDate,
         i.nextCheckDate,
         i.etcDate,
       ]) {
@@ -1042,9 +1045,9 @@ class _CropCalendarViewState extends State<CropCalendarView> {
     _notifyMonth();
   }
 
-  /// 일간 셀 안에 겹치지 않게 표시할 7단계 무지개 집계 칩 (예: 정식2, 모종1, 출고1)
+  /// 일간 셀 안에 겹치지 않게 표시할 7단계 무지개 집계 칩 (예: 정식2, 모종出1, 수확完1)
   List<({String label, int count, Color color})> _summarizeDayStages(List<CropCalendarEvent> events) {
-    const order = ['출고', '파종', '모종', '정식', '수확', '확인', '기타'];
+    const order = ['출고', '파종', '모종出', '정식', '수확', '수확完', '확인', '기타'];
     final counts = <String, int>{};
     final colors = <String, Color>{};
     for (final ev in events) {
@@ -1141,9 +1144,9 @@ class _CropCalendarViewState extends State<CropCalendarView> {
                       for (final entry in const [
                         ('출고', kStageShipColor),
                         ('파종', kStageSowColor),
-                        ('출고(모종)', kStageSeedlingShipColor),
+                        ('모종出', kStageSeedlingShipColor),
                         ('정식', kStageTransplantColor),
-                        ('수확', kStageHarvestColor),
+                        ('수확~完', kStageHarvestColor),
                         ('확인', kStageCheckColor),
                         ('기타', kStageEtcColor),
                       ])

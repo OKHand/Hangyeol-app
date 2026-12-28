@@ -32,9 +32,9 @@ String _rainbowLegendHtml() {
   const items = [
     ('출고', kStageShipColor),
     ('파종', kStageSowColor),
-    ('출고(모종)', kStageSeedlingShipColor),
+    ('모종出', kStageSeedlingShipColor),
     ('정식', kStageTransplantColor),
-    ('수확', kStageHarvestColor),
+    ('수확~完', kStageHarvestColor),
     ('확인', kStageCheckColor),
     ('기타', kStageEtcColor),
   ];

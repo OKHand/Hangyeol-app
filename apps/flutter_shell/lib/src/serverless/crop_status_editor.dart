@@ -119,9 +119,11 @@ class _CropDatePickerSheetState extends State<_CropDatePickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final mq = MediaQuery.of(context);
+    final sysBottom = mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
+    final bottomPad = mq.viewInsets.bottom > 0 ? mq.viewInsets.bottom + 16 : sysBottom + 24;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 14, 16, 16 + bottomInset),
+      padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPad),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -485,6 +487,9 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
       case 'harvest':
         next = picked.cleared ? _item.copyWith(clearHarvestDate: true) : _item.copyWith(harvestDate: picked.span);
         break;
+      case 'harvestEnd':
+        next = picked.cleared ? _item.copyWith(clearHarvestEndDate: true) : _item.copyWith(harvestEndDate: picked.span);
+        break;
       case 'etc':
         next = picked.cleared ? _item.copyWith(clearEtcDate: true) : _item.copyWith(etcDate: picked.span);
         break;
@@ -801,11 +806,13 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'sow', label: '파종·직파', color: kStageSowColor, ownSpan: _item.sowDate, inheritedSpan: widget.parent?.sowDate),
                 const SizedBox(width: 8),
-                _dateTile(slotKey: 'seedlingShip', label: '출고(모종)', color: kStageSeedlingShipColor, ownSpan: _item.seedlingShipDate, inheritedSpan: widget.parent?.seedlingShipDate),
+                _dateTile(slotKey: 'seedlingShip', label: '모종出', color: kStageSeedlingShipColor, ownSpan: _item.seedlingShipDate, inheritedSpan: widget.parent?.seedlingShipDate),
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'transplant', label: '정식', color: kStageTransplantColor, ownSpan: _item.transplantDate),
                 const SizedBox(width: 8),
-                _dateTile(slotKey: 'harvest', label: '수확', color: kStageHarvestColor, ownSpan: _item.harvestDate),
+                _dateTile(slotKey: 'harvest', label: '수확(시작)', color: kStageHarvestColor, ownSpan: _item.harvestDate),
+                const SizedBox(width: 8),
+                _dateTile(slotKey: 'harvestEnd', label: '수확完', color: kStageHarvestEndColor, ownSpan: _item.harvestEndDate),
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'check', label: '다음 확인', color: kStageCheckColor, ownSpan: _item.nextCheckDate),
                 const SizedBox(width: 8),
@@ -1177,6 +1184,7 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
   CropDateSpan? _seedlingShipDate;
   CropDateSpan? _transplantDate;
   CropDateSpan? _harvestDate;
+  CropDateSpan? _harvestEndDate;
   CropDateSpan? _nextCheckDate;
   CropDateSpan? _etcDate;
 
@@ -1213,6 +1221,7 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
     _seedlingShipDate = init?.seedlingShipDate;
     _transplantDate = init?.transplantDate;
     _harvestDate = init?.harvestDate;
+    _harvestEndDate = init?.harvestEndDate;
     _nextCheckDate = init?.nextCheckDate;
     _etcDate = init?.etcDate;
   }
@@ -1242,8 +1251,10 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
     setState(() {
       apply(res.cleared ? null : res.span);
       // 일정에 맞춰 단계 자동 추론
-      if (_harvestDate != null && !_harvestDate!.planned) {
+      if (_harvestEndDate != null && !_harvestEndDate!.planned) {
         _stage = '수확완료';
+      } else if (_harvestDate != null && !_harvestDate!.planned) {
+        _stage = '수확중';
       } else if (_transplantDate != null && !_transplantDate!.planned) {
         _stage = '재배중';
       } else if ((_seedlingShipDate != null && !_seedlingShipDate!.planned) || (_sowDate != null && !_sowDate!.planned)) {
@@ -1280,6 +1291,7 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
         seedlingShipDate: _seedlingShipDate,
         transplantDate: _transplantDate,
         harvestDate: _harvestDate,
+        harvestEndDate: _harvestEndDate,
         nextCheckDate: _nextCheckDate,
         etcDate: _etcDate,
         stage: _stage,
@@ -1499,11 +1511,13 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
               const SizedBox(height: 6),
               _dateButton('sow', '파종 / 직파', kStageSowColor, _sowDate, (v) => _sowDate = v),
               const SizedBox(height: 6),
-              _dateButton('seedlingShip', '출고(모종)', kStageSeedlingShipColor, _seedlingShipDate, (v) => _seedlingShipDate = v),
+              _dateButton('seedlingShip', '모종出', kStageSeedlingShipColor, _seedlingShipDate, (v) => _seedlingShipDate = v),
               const SizedBox(height: 6),
               _dateButton('transplant', '정식', kStageTransplantColor, _transplantDate, (v) => _transplantDate = v),
               const SizedBox(height: 6),
-              _dateButton('harvest', '수확', kStageHarvestColor, _harvestDate, (v) => _harvestDate = v),
+              _dateButton('harvest', '수확 (시작 · 기간)', kStageHarvestColor, _harvestDate, (v) => _harvestDate = v),
+              const SizedBox(height: 6),
+              _dateButton('harvestEnd', '수확完 (수확 종료)', kStageHarvestEndColor, _harvestEndDate, (v) => _harvestEndDate = v),
               const SizedBox(height: 6),
               _dateButton('check', '다음 방문·확인일', kStageCheckColor, _nextCheckDate, (v) => _nextCheckDate = v),
               const SizedBox(height: 6),

@@ -204,7 +204,7 @@ void main() {
       now: DateTime(2026, 7, 21),
       includeAutoPrintScript: false,
     );
-    expect(tlHtml, contains('출고(모종)'));
+    expect(tlHtml, contains('모종出'));
     expect(tlHtml, contains('기타'));
     expect(tlHtml, contains('&lt;script&gt;'));
     expect(tlHtml, isNot(contains('<script>alert(1)</script>')));
@@ -240,7 +240,24 @@ void main() {
       includeAutoPrintScript: false,
     );
     expect(singleHtml, contains('상위 출고 묶음'));
-    expect(singleHtml, contains('출고(모종)'));
+    expect(singleHtml, contains('모종出'));
+
+    // 수확(시작) ~ 수확完(종료) 기간 막대 검증
+    final harvestOngoing = plot.copyWith(
+      harvestDate: CropDateSpan.exact(DateTime(2026, 9, 1)),
+      stage: '수확중',
+    );
+    final ongoingTl = CropVisualTimeline.build(harvestOngoing, now: DateTime(2026, 9, 15));
+    expect(ongoingTl.segments.any((s) => s.label == '수확중' && s.openEnded && s.color == kStageHarvestColor), isTrue);
+
+    final harvestFinished = harvestOngoing.copyWith(
+      harvestEndDate: CropDateSpan.exact(DateTime(2026, 10, 5)),
+      stage: '수확완료',
+    );
+    final finishedTl = CropVisualTimeline.build(harvestFinished, now: DateTime(2026, 10, 10));
+    expect(finishedTl.points.map((p) => p.stageLabel), containsAll(['수확', '수확完']));
+    expect(finishedTl.segments.any((s) => s.label == '수확→수확完' && !s.openEnded && s.color == kStageHarvestColor), isTrue);
+    expect(finishedTl.segments.any((s) => s.openEnded), isFalse);
 
     // 제목 통일: 묶음(lot)·농가(plot) 모두 출고처/농가가 품목·품종보다 먼저 표시
     expect(lot.displayTitle, '평택한국표준육묘');
@@ -353,6 +370,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('timeline-label-plot-1')), findsOneWidget);
 
+    // 타임라인 7색 무지개 범례가 모바일(390px)에서도 잘림 없이 모두 표시되는지 확인
+    expect(find.byKey(const Key('timeline-legend-bar')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('timeline-legend-bar')), matching: find.text('파종')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('timeline-legend-bar')), matching: find.text('모종出')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('timeline-legend-bar')), matching: find.text('수확~完')), findsOneWidget);
+
     // 인쇄 버튼 -> 타임라인 인쇄 실행 확인
     await tester.tap(find.byKey(const Key('crop-print-button')));
     await tester.pumpAndSettle();
@@ -363,7 +386,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(printJobs.length, 1);
     expect(printJobs.last.landscape, isTrue);
-    expect(printJobs.last.html, contains('출고(모종)'));
+    expect(printJobs.last.html, contains('모종出'));
 
     // 캘린더 뷰 전환 -> 통합 스크롤(calendar-unified-scroll) 안에 달력 + 하단 리스트형 카드가 함께 존재
     await tester.tap(find.byKey(const Key('crop-view-calendar')));
@@ -380,10 +403,11 @@ void main() {
     );
     expect(find.byKey(const Key('calendar-agenda-plot-1-정식')), findsOneWidget);
 
-    // 캘린더 하단 카드 탭 -> 상세 시트에서 7색 단계(출고(모종), 기타 포함) 및 단건 인쇄 확인
+    // 캘린더 하단 카드 탭 -> 상세 시트에서 7색 단계(모종出, 수확完, 기타 포함) 및 단건 인쇄 확인
     await tester.tap(find.byKey(const Key('calendar-agenda-plot-1-정식')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('detail-date-seedlingShip')), findsOneWidget);
+    expect(find.byKey(const Key('detail-date-harvestEnd')), findsOneWidget);
     expect(find.byKey(const Key('detail-date-etc')), findsOneWidget);
     expect(find.byKey(const Key('detail-print')), findsOneWidget);
 

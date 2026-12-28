@@ -344,104 +344,109 @@ class _CropStatusPageState extends State<CropStatusPage> {
 
     final picked = await showModalBottomSheet<CropPrintMode>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.print_outlined, size: 20, color: kHangyeolPrimary),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('작황현황 프린터 인쇄 / PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+      builder: (ctx) {
+        final mq = MediaQuery.of(ctx);
+        final bottomInset = mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 14, 16, bottomInset + 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.print_outlined, size: 20, color: kHangyeolPrimary),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('작황현황 프린터 인쇄 / PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                  ),
+                  Text('$_selectedYear년 · ${filtered.length}건', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                Platform.isAndroid
+                    ? '안드로이드 기본 인쇄 창이 열립니다. 무선 프린터나 PDF 저장을 선택할 수 있습니다.'
+                    : '브라우저 인쇄 창이 열립니다. 연결된 프린터 출력 또는 PDF 저장을 선택해 주세요.',
+                style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+              ),
+              const SizedBox(height: 10),
+              for (final opt in [
+                (
+                  CropPrintMode.timeline,
+                  '타임라인 + 일정 요약표 (A4 가로)',
+                  '7색 생육 막대와 단계별 일정·메모를 한눈에 인쇄',
+                  Icons.view_timeline_outlined,
                 ),
-                Text('$_selectedYear년 · ${filtered.length}건', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              Platform.isAndroid
-                  ? '안드로이드 기본 인쇄 창이 열립니다. 무선 프린터나 PDF 저장을 선택할 수 있습니다.'
-                  : '브라우저 인쇄 창이 열립니다. 연결된 프린터 출력 또는 PDF 저장을 선택해 주세요.',
-              style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
-            ),
-            const SizedBox(height: 10),
-            for (final opt in [
-              (
-                CropPrintMode.timeline,
-                '타임라인 + 일정 요약표 (A4 가로)',
-                '7색 생육 막대와 단계별 일정·메모를 한눈에 인쇄',
-                Icons.view_timeline_outlined,
-              ),
-              (
-                CropPrintMode.calendar,
-                '월간 캘린더 + 일자별 상세 (${calMonth.year}년 ${calMonth.month}월, A4 세로)',
-                '달력 격자와 해당 월 일자별 농가 상세표를 함께 인쇄',
-                Icons.calendar_month_outlined,
-              ),
-              (
-                CropPrintMode.list,
-                '전체 상세 리스트표 (A4 가로)',
-                '작물·농가·출고처·7색 일정·평가·메모를 표 형식으로 인쇄',
-                Icons.table_rows_outlined,
-              ),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: InkWell(
-                  key: Key('print-mode-${opt.$1.name}'),
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => Navigator.pop(ctx, opt.$1),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: defaultMode == opt.$1 ? kHangyeolTint : kHangyeolSurface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolBorder,
-                        width: defaultMode == opt.$1 ? 1.3 : 1,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(opt.$4, size: 20, color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolMuted),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      opt.$2,
-                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                                    ),
-                                  ),
-                                  if (defaultMode == opt.$1)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                      decoration: BoxDecoration(color: kHangyeolPrimary, borderRadius: BorderRadius.circular(8)),
-                                      child: const Text('현재 화면', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(opt.$3, style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted)),
-                            ],
-                          ),
+                (
+                  CropPrintMode.calendar,
+                  '월간 캘린더 + 일자별 상세 (${calMonth.year}년 ${calMonth.month}월, A4 세로)',
+                  '달력 격자와 해당 월 일자별 농가 상세표를 함께 인쇄',
+                  Icons.calendar_month_outlined,
+                ),
+                (
+                  CropPrintMode.list,
+                  '전체 상세 리스트표 (A4 가로)',
+                  '작물·농가·출고처·7색 일정·평가·메모를 표 형식으로 인쇄',
+                  Icons.table_rows_outlined,
+                ),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    key: Key('print-mode-${opt.$1.name}'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => Navigator.pop(ctx, opt.$1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: defaultMode == opt.$1 ? kHangyeolTint : kHangyeolSurface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolBorder,
+                          width: defaultMode == opt.$1 ? 1.3 : 1,
                         ),
-                      ],
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(opt.$4, size: 20, color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolMuted),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        opt.$2,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                                      ),
+                                    ),
+                                    if (defaultMode == opt.$1)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(color: kHangyeolPrimary, borderRadius: BorderRadius.circular(8)),
+                                        child: const Text('현재 화면', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(opt.$3, style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
     if (picked == null || !mounted) return;
     await _executePrint(picked, filtered, rows, calMonth);
@@ -584,26 +589,26 @@ class _CropStatusPageState extends State<CropStatusPage> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    for (final entry in const [
-                      ('출고', kStageShipColor),
-                      ('파종', kStageSowColor),
-                      ('출고(모종)', kStageSeedlingShipColor),
-                      ('정식', kStageTransplantColor),
-                      ('수확', kStageHarvestColor),
-                      ('확인', kStageCheckColor),
-                      ('기타', kStageEtcColor),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 9),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(width: 7, height: 7, decoration: BoxDecoration(color: entry.$2, shape: BoxShape.circle)),
-                            const SizedBox(width: 3),
-                            Text(entry.$1, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: entry.$2)),
-                          ],
+                      for (final entry in const [
+                        ('출고', kStageShipColor),
+                        ('파종', kStageSowColor),
+                        ('모종出', kStageSeedlingShipColor),
+                        ('정식', kStageTransplantColor),
+                        ('수확~完', kStageHarvestColor),
+                        ('확인', kStageCheckColor),
+                        ('기타', kStageEtcColor),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 9),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(width: 7, height: 7, decoration: BoxDecoration(color: entry.$2, shape: BoxShape.circle)),
+                              const SizedBox(width: 3),
+                              Text(entry.$1, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: entry.$2)),
+                            ],
+                          ),
                         ),
-                      ),
                   ],
                 ),
               ),
@@ -653,10 +658,13 @@ class _CropStatusPageState extends State<CropStatusPage> {
   Future<void> _openCropPickerSheet(List<String> crops, Map<String, int> counts) async {
     final picked = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-        child: SingleChildScrollView(
+      builder: (ctx) {
+        final mq = MediaQuery.of(ctx);
+        final bottomInset = mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 14, 16, bottomInset + 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -691,8 +699,8 @@ class _CropStatusPageState extends State<CropStatusPage> {
               ),
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
     if (picked != null && mounted) {
       setState(() => _selectedCrop = picked);
