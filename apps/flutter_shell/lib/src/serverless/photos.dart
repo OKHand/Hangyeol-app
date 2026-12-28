@@ -46,7 +46,7 @@ String photoNotificationLabel(String? value)=>const {'pending':'Discord 전송 �
 
 class OnlinePhotosPage extends StatefulWidget {
   const OnlinePhotosPage({super.key,required this.client,required this.email,required this.canCreate,
-    required this.owner,this.canManage=false,required this.onAuthError,this.repository,this.draftStore,this.pickPhotos,this.initialFilter,this.settingsRevision=0,this.useAccountStorage=false});
+    required this.owner,this.canManage=false,required this.onAuthError,this.repository,this.draftStore,this.pickPhotos,this.initialFilter,this.settingsRevision=0,this.useAccountStorage=false,this.onOpenCropStatus});
   final AppsScriptPlatformClient client;
   final String email;
   final int settingsRevision;
@@ -57,8 +57,9 @@ class OnlinePhotosPage extends StatefulWidget {
   final PhotoFilter? initialFilter;
   final PhotoDraftStore? draftStore;
   final Future<List<File>> Function(ImageSource)? pickPhotos;
+  final ValueChanged<String>? onOpenCropStatus;
   @override
-  State<OnlinePhotosPage> createState()=>_OnlinePhotosPageState();
+  State<OnlinePhotosPage> createState()=>OnlinePhotosPageState();
 }
 class _PhotoEntry {
   _PhotoEntry(this.kind,{this.photo,this.label});
@@ -66,7 +67,7 @@ class _PhotoEntry {
   final Map<String,dynamic>? photo;
   final String? label;
 }
-class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
+class OnlinePhotosPageState extends State<OnlinePhotosPage> {
   PhotoDraftStore? _store;
   late PhotoRepository _repository;
   List<Map<String,dynamic>> _drafts=[],_photos=[];
@@ -126,6 +127,12 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
     finally{if(mounted&&version==_loadVersion){setState(()=>_loading=false);}}
   }
   void _applySearch(){if(_selecting){return;}_searchFocus.unfocus();setState((){_query=_search.text.trim();_exact=false;});_refresh();}
+  void applyExternalSearch(String query){
+    if(_selecting){_cancelSelection();}
+    _search.text=query.trim();
+    setState((){_field='all';_query=_search.text;_exact=false;});
+    _refresh();
+  }
   Future<List<File>> _pick(ImageSource source) async {
     if(widget.pickPhotos!=null){return widget.pickPhotos!(source);}
     if(Platform.isAndroid||Platform.isIOS){
@@ -134,21 +141,29 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
     }
     return (await openFiles(acceptedTypeGroups:[const XTypeGroup(label:'사진',extensions:['jpg','jpeg','png','webp','heic','heif'])])).map((p)=>File(p.path)).toList();
   }
-  Future<void> _register(ImageSource source) async {
-    if(_store==null||_adding||_sending||!widget.canCreate){return;}
+  Future<bool> registerWithPrefill(ImageSource source,{Map<String,dynamic>? prefill}) async {
+    if(_store==null){
+      final root=_repository.cacheDirectory?.parent??await photoAccountDirectory(widget.client,widget.email);
+      _store=PhotoDraftStore(root);
+      _repository.cacheDirectory=Directory('${_store!.directory.path}/cache');
+    }
+    if(_adding||_sending||!widget.canCreate){return false;}
     final token=widget.client.token;
     try{
-      final files=await _pick(source);if(files.isEmpty||!mounted||token!=widget.client.token){return;}
+      final files=await _pick(source);if(files.isEmpty||!mounted||token!=widget.client.token){return false;}
       if(files.length>100){throw PlatformAuthFailure('PHOTO_COUNT','한 번에 최대 100장을 선택해 주세요.');}
-      final meta=await Navigator.of(context).push<Map<String,dynamic>>(MaterialPageRoute(builder:(_)=>_PhotoForm(count:files.length)));
-      if(meta==null||!mounted||token!=widget.client.token){return;}
+      final meta=await Navigator.of(context).push<Map<String,dynamic>>(MaterialPageRoute(builder:(_)=>_PhotoForm(count:files.length,prefill:prefill)));
+      if(meta==null||!mounted||token!=widget.client.token){return false;}
+      if(prefill!=null&&'${prefill['cropStatusId']??''}'.isNotEmpty){meta['cropStatusId']=prefill['cropStatusId'];}
       setState((){_adding=true;_prepared=0;_prepareTotal=files.length;_error='';});
       final created=await _store!.addBatch(files,meta,_drafts,camera:source==ImageSource.camera,onProgress:(done,total){if(mounted){setState((){_prepared=done;_prepareTotal=total;});}});
-      if(!mounted||token!=widget.client.token){return;}setState(()=>_drafts=[..._drafts,...created]);
+      if(!mounted||token!=widget.client.token){return false;}setState(()=>_drafts=[..._drafts,...created]);
       setState(()=>_adding=false);await _sendAll(only:created);
-    }catch(e){if(token==widget.client.token){await _fail(e);}}
+      return true;
+    }catch(e){if(token==widget.client.token){await _fail(e);}return false;}
     finally{if(mounted){setState(()=>_adding=false);}}
   }
+  Future<void> _register(ImageSource source) async {await registerWithPrefill(source);}
   Future<void> _sendAll({List<Map<String,dynamic>>? only}) async {
     final store=_store;if(store==null||_sending||_adding||!widget.canCreate){return;}
     final selected=List<Map<String,dynamic>>.from(only??_drafts.where((d)=>d['status']!='stored'));
@@ -252,7 +267,8 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
     var modified=false;
     try{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>PhotoDetailPage(
       photo:photo,repository:_repository,client:widget.client,onAuthError:widget.onAuthError,onBrowse:_browse,
-      canEdit:widget.canCreate,onModified:()=>modified=true)));
+      canEdit:widget.canCreate,onModified:()=>modified=true,
+      onOpenCropStatus:widget.onOpenCropStatus==null?null:(csId){Navigator.of(context).pop();widget.onOpenCropStatus!(csId);})));
       if(modified&&mounted){await _refresh(force:true);}
     }catch(e){await _fail(e);}finally{if(mounted){setState(()=>_viewing=false);}}
   }
@@ -373,7 +389,7 @@ class _OnlinePhotosPageState extends State<OnlinePhotosPage> {
   )))]));}
 }
 class PhotoDetailPage extends StatefulWidget {
-  const PhotoDetailPage({super.key,required this.photo,required this.repository,required this.client,required this.canEdit,required this.onAuthError,this.onBrowse,this.onSaveToDevice,this.onModified});
+  const PhotoDetailPage({super.key,required this.photo,required this.repository,required this.client,required this.canEdit,required this.onAuthError,this.onBrowse,this.onSaveToDevice,this.onModified,this.onOpenCropStatus});
   final Map<String,dynamic> photo;
   final PhotoRepository repository;
   final AppsScriptPlatformClient client;
@@ -382,6 +398,7 @@ class PhotoDetailPage extends StatefulWidget {
   final Future<void> Function(Object) onAuthError;
   final Future<String?> Function(String fileName,String mime,Uint8List bytes)? onSaveToDevice;
   final VoidCallback? onModified;
+  final ValueChanged<String>? onOpenCropStatus;
   @override
   State<PhotoDetailPage> createState()=>_PhotoDetailPageState();
 }
@@ -463,10 +480,23 @@ class _PhotoDetailPageState extends State<PhotoDetailPage> {
         child:ConstrainedBox(constraints:const BoxConstraints(minHeight:48),child:content)))
       :content);
   }
-  Widget _info()=>SingleChildScrollView(key:const Key('photo-detail-info'),padding:const EdgeInsets.fromLTRB(16,16,16,48),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    for(final field in const {'farm':'농가','crop':'작물','variety':'품종','date':'촬영일','region':'주소·지역','note':'메모','email':'등록자','createdAt':'등록일','editedAt':'수정일'}.entries)
-      _infoField(field.key,field.value),
-  ]));
+  Widget _info(){
+    final linkedCropId=(_photo['cropStatusId'] as String? ?? '').trim();
+    return SingleChildScrollView(key:const Key('photo-detail-info'),padding:const EdgeInsets.fromLTRB(16,16,16,48),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(linkedCropId.isNotEmpty&&widget.onOpenCropStatus!=null)
+        Padding(
+          padding:const EdgeInsets.only(bottom:12),
+          child:FilledButton.tonalIcon(
+            key:const Key('photo-open-crop-status'),
+            onPressed:()=>widget.onOpenCropStatus!(linkedCropId),
+            icon:const Icon(Icons.timeline,size:18),
+            label:const Text('연결된 작황현황 보기'),
+          ),
+        ),
+      for(final field in const {'farm':'농가','crop':'작물','variety':'품종','date':'촬영일','region':'주소·지역','note':'메모','email':'등록자','createdAt':'등록일','editedAt':'수정일'}.entries)
+        _infoField(field.key,field.value),
+    ]));
+  }
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('사진 상세'),actions:[
     IconButton(key:const Key('photo-detail-download'),tooltip:'기기에 사진 저장',onPressed:_downloading?null:_download,icon:const Icon(Icons.download_outlined)),
@@ -509,8 +539,9 @@ class _DraftThumbnailState extends State<_DraftThumbnail>{
     ?const Icon(Icons.photo_outlined):Image.memory(snapshot.data!,fit:BoxFit.cover,cacheWidth:120,errorBuilder:(context,error,stack)=>const Icon(Icons.photo_outlined)));
 }
 class _PhotoForm extends StatefulWidget {
-  const _PhotoForm({required this.count,this.initial,this.onSave});final int count;
+  const _PhotoForm({required this.count,this.initial,this.prefill,this.onSave});final int count;
   final Map<String,dynamic>? initial;
+  final Map<String,dynamic>? prefill;
   final Future<Map<String,dynamic>> Function(Map<String,dynamic>)? onSave;
   @override
   State<_PhotoForm> createState()=>_PhotoFormState();
@@ -520,7 +551,7 @@ class _PhotoFormState extends State<_PhotoForm>{
   final _fields={for(final k in ['farm','crop','variety','date','region','note'])k:TextEditingController()};
   bool _saving=false;String _error='';
   @override
-  void initState(){super.initState();for(final e in _fields.entries){e.value.text=widget.initial?[e.key] as String? ?? '';}}
+  void initState(){super.initState();final seed=widget.initial??widget.prefill;for(final e in _fields.entries){e.value.text=seed?[e.key] as String? ?? '';}}
   Future<void> _save() async {
     if(_saving||!_form.currentState!.validate()){return;}
     final values=<String,dynamic>{for(final e in _fields.entries)e.key:e.value.text.trim()};

@@ -82,7 +82,7 @@ class AppsScriptPlatformClient {
   }
   Map<String,dynamic> _copyRead(Map<String,dynamic> value)=>_cloneValue(value) as Map<String,dynamic>;
   Future<Map<String,dynamic>> readCached(String action,{Map<String,dynamic>? params,Duration ttl=const Duration(seconds:20),bool force=false}) async {
-    if(!const {'photos.list','erp.suggestions'}.contains(action)){throw ArgumentError('Only read-only catalog requests may be cached');}
+    if(!const {'photos.list','erp.suggestions','cropStatus.list'}.contains(action)){throw ArgumentError('Only read-only catalog requests may be cached');}
     if(token==null){throw PlatformAuthFailure('AUTH_REQUIRED','Google 로그인이 필요합니다.');}
     if(force){invalidateReadCache(action:action);}
     final key=jsonEncode([action,params??{}]);
@@ -137,6 +137,7 @@ class AppsScriptPlatformClient {
       if(authenticated&&token!=startingToken){throw PlatformAuthFailure('SESSION_CHANGED','계정이 변경되었습니다. 다시 조회해 주세요.');}
       if(action=='staff'){invalidateReadCache();}
       else if(const {'photos.upload','photos.update','photos.updateMany','photos.setup','photos.configure','photos.retry','photos.farmCreate','photos.visitCreate','photos.classify','discord.sync'}.contains(action)){invalidateReadCache(action:'photos.list');}
+      else if(const {'cropStatus.upsert','cropStatus.delete','cropStatus.batchImport','cropStatus.clearSeedBatch','cropStatus.seed2026'}.contains(action)){invalidateReadCache(action:'cropStatus.list');}
       return Map<String,dynamic>.from(value['result'] as Map);
     } on PlatformAuthFailure catch(error) {if(const {'AUTH_REQUIRED','SESSION_EXPIRED','ACCESS_DENIED','IDENTITY_CHANGED'}.contains(error.code)){invalidateReadCache();}rethrow;} catch(_){throw PlatformAuthFailure('CONNECTION_FAILED','인터넷 연결을 확인하고 다시 시도해 주세요.');}
   }
