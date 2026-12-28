@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'crop_status_models.dart';
+import 'crop_status_print.dart';
 import 'photo_repository.dart';
 
 const _uuid = Uuid();
@@ -340,6 +342,8 @@ class CropStatusDetailSheet extends StatefulWidget {
     required this.onUploadPhotoForItem,
     required this.onOpenAllPhotosForItem,
     this.onSelectItem,
+    this.printDispatcher,
+    this.now,
   });
 
   final CropStatusItem item;
@@ -359,6 +363,8 @@ class CropStatusDetailSheet extends StatefulWidget {
   final Future<bool> Function(CropStatusItem item) onUploadPhotoForItem;
   final ValueChanged<CropStatusItem> onOpenAllPhotosForItem;
   final ValueChanged<CropStatusItem>? onSelectItem;
+  final CropPrintDispatcher? printDispatcher;
+  final DateTime? now;
 
   @override
   State<CropStatusDetailSheet> createState() => _CropStatusDetailSheetState();
@@ -427,6 +433,35 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
     }
   }
 
+  Future<void> _printSingle() async {
+    final now = cropDateOnly(widget.now ?? DateTime.now());
+    final html = buildSingleCropPrintHtml(
+      item: _item,
+      parent: widget.parent,
+      children: widget.children,
+      now: now,
+      includeAutoPrintScript: !Platform.isAndroid,
+    );
+    try {
+      final ok = await printCropStatusHtml(
+        title: '작황현황 상세 - ${_item.displayTitle}',
+        html: html,
+        landscape: false,
+        dispatcher: widget.printDispatcher,
+      );
+      if (!mounted) return;
+      if (!ok) {
+        setState(() => _error = '인쇄 창을 열지 못했습니다.');
+      } else if (!Platform.isAndroid && widget.printDispatcher == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('브라우저 인쇄 창을 열었습니다. 프린터 또는 PDF 저장을 선택해 주세요.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '인쇄를 실행하지 못했습니다: $e');
+    }
+  }
+
   Future<void> _quickEditDate(String slotKey, String title, CropDateSpan? current) async {
     if (!_canEdit || _saving) return;
     final picked = await showCropDatePickerSheet(context, title: title, defaultYear: _item.seasonYear, initial: current);
@@ -439,11 +474,19 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
       case 'sow':
         next = picked.cleared ? _item.copyWith(clearSowDate: true) : _item.copyWith(sowDate: picked.span);
         break;
+      case 'seedlingShip':
+        next = picked.cleared
+            ? _item.copyWith(clearSeedlingShipDate: true)
+            : _item.copyWith(seedlingShipDate: picked.span);
+        break;
       case 'transplant':
         next = picked.cleared ? _item.copyWith(clearTransplantDate: true) : _item.copyWith(transplantDate: picked.span);
         break;
       case 'harvest':
         next = picked.cleared ? _item.copyWith(clearHarvestDate: true) : _item.copyWith(harvestDate: picked.span);
+        break;
+      case 'etc':
+        next = picked.cleared ? _item.copyWith(clearEtcDate: true) : _item.copyWith(etcDate: picked.span);
         break;
       default:
         next = picked.cleared ? _item.copyWith(clearNextCheckDate: true) : _item.copyWith(nextCheckDate: picked.span);
@@ -700,7 +743,7 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
                               const SizedBox(width: 3),
                               Flexible(
                                 child: Text(
-                                  '상위 묶음: ${widget.parent!.displayTitle}',
+                                  '상위 묶음: ${widget.parent!.rowHeadline()}',
                                   style: const TextStyle(fontSize: 12, color: kHangyeolPrimary, fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -710,6 +753,12 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
                       ),
                   ],
                 ),
+              ),
+              IconButton(
+                key: const Key('detail-print'),
+                tooltip: '이 작황 인쇄',
+                onPressed: _saving ? null : _printSingle,
+                icon: const Icon(Icons.print_outlined),
               ),
               if (_canEdit) ...[
                 IconButton(
@@ -735,7 +784,7 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
             ),
           const SizedBox(height: 14),
 
-          // 1. 생육 단계별 일정 (원터치 수정)
+          // 1. 생육 단계별 일정 (빨·주·노·초·파·남·보 7색 원터치 수정)
           Row(
             children: [
               const Text('단계별 일정', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk)),
@@ -752,11 +801,15 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'sow', label: '파종·직파', color: kStageSowColor, ownSpan: _item.sowDate, inheritedSpan: widget.parent?.sowDate),
                 const SizedBox(width: 8),
+                _dateTile(slotKey: 'seedlingShip', label: '출고(모종)', color: kStageSeedlingShipColor, ownSpan: _item.seedlingShipDate, inheritedSpan: widget.parent?.seedlingShipDate),
+                const SizedBox(width: 8),
                 _dateTile(slotKey: 'transplant', label: '정식', color: kStageTransplantColor, ownSpan: _item.transplantDate),
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'harvest', label: '수확', color: kStageHarvestColor, ownSpan: _item.harvestDate),
                 const SizedBox(width: 8),
                 _dateTile(slotKey: 'check', label: '다음 확인', color: kStageCheckColor, ownSpan: _item.nextCheckDate),
+                const SizedBox(width: 8),
+                _dateTile(slotKey: 'etc', label: '기타', color: kStageEtcColor, ownSpan: _item.etcDate),
               ],
             ),
           ),
@@ -1121,9 +1174,11 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
 
   CropDateSpan? _shipDate;
   CropDateSpan? _sowDate;
+  CropDateSpan? _seedlingShipDate;
   CropDateSpan? _transplantDate;
   CropDateSpan? _harvestDate;
   CropDateSpan? _nextCheckDate;
+  CropDateSpan? _etcDate;
 
   bool _saving = false;
   String _error = '';
@@ -1155,9 +1210,11 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
 
     _shipDate = init?.shipDate;
     _sowDate = init?.sowDate;
+    _seedlingShipDate = init?.seedlingShipDate;
     _transplantDate = init?.transplantDate;
     _harvestDate = init?.harvestDate;
     _nextCheckDate = init?.nextCheckDate;
+    _etcDate = init?.etcDate;
   }
 
   @override
@@ -1189,7 +1246,7 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
         _stage = '수확완료';
       } else if (_transplantDate != null && !_transplantDate!.planned) {
         _stage = '재배중';
-      } else if (_sowDate != null && !_sowDate!.planned) {
+      } else if ((_seedlingShipDate != null && !_seedlingShipDate!.planned) || (_sowDate != null && !_sowDate!.planned)) {
         _stage = '육묘중';
       } else if (_shipDate != null && !_shipDate!.planned) {
         _stage = '출고';
@@ -1220,9 +1277,11 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
         quantityText: _quantityCtrl.text.trim(),
         shipDate: _shipDate,
         sowDate: _sowDate,
+        seedlingShipDate: _seedlingShipDate,
         transplantDate: _transplantDate,
         harvestDate: _harvestDate,
         nextCheckDate: _nextCheckDate,
+        etcDate: _etcDate,
         stage: _stage,
         outcome: _outcome,
         memo: _memoCtrl.text.trim(),
@@ -1303,7 +1362,7 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(color: kHangyeolTint, borderRadius: BorderRadius.circular(12)),
                   child: Text(
-                    '상위 묶음: ${widget.prefillParent!.displayTitle} (${widget.prefillParent!.quantityText})',
+                    '상위 묶음: ${widget.prefillParent!.rowHeadline()}${widget.prefillParent!.quantityText.isNotEmpty ? ' (${widget.prefillParent!.quantityText})' : ''}',
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolPrimary),
                   ),
                 ),
@@ -1434,17 +1493,21 @@ class _CropStatusFormPageState extends State<CropStatusFormPage> {
                 ],
               ),
               const SizedBox(height: 14),
-              const Text('단계별 일정 (정확한 날짜 · 초/중/하순 · 예정 지원)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+              const Text('단계별 일정 (빨·주·노·초·파·남·보 / 정확한 날짜·초중하순·예정)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk)),
               const SizedBox(height: 8),
-              _dateButton('ship', '출고 / 시교공급', kStageShipColor, _shipDate, (v) => _shipDate = v),
+              _dateButton('ship', '출고 / 종자공급', kStageShipColor, _shipDate, (v) => _shipDate = v),
               const SizedBox(height: 6),
               _dateButton('sow', '파종 / 직파', kStageSowColor, _sowDate, (v) => _sowDate = v),
+              const SizedBox(height: 6),
+              _dateButton('seedlingShip', '출고(모종)', kStageSeedlingShipColor, _seedlingShipDate, (v) => _seedlingShipDate = v),
               const SizedBox(height: 6),
               _dateButton('transplant', '정식', kStageTransplantColor, _transplantDate, (v) => _transplantDate = v),
               const SizedBox(height: 6),
               _dateButton('harvest', '수확', kStageHarvestColor, _harvestDate, (v) => _harvestDate = v),
               const SizedBox(height: 6),
               _dateButton('check', '다음 방문·확인일', kStageCheckColor, _nextCheckDate, (v) => _nextCheckDate = v),
+              const SizedBox(height: 6),
+              _dateButton('etc', '기타 일정', kStageEtcColor, _etcDate, (v) => _etcDate = v),
               const SizedBox(height: 14),
               Row(
                 children: [

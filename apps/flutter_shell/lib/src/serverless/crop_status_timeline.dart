@@ -111,9 +111,7 @@ class CropStatusRichCard extends StatelessWidget {
                   ],
                   Expanded(
                     child: Text(
-                      isLot
-                          ? '${item.shortCropVariety} · ${item.sourceName.isNotEmpty ? item.sourceName : '묶음'}${childCount > 0 ? ' ($childCount농가)' : ''}'
-                          : '${item.displayTitle} · ${item.shortCropVariety}',
+                      item.rowHeadline(childCount: childCount),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
@@ -437,12 +435,18 @@ class _CropTimelineViewState extends State<CropTimelineView> {
                       child: Row(
                         children: [
                           _legendDot(kStageShipColor, '출고'),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           _legendDot(kStageSowColor, '파종'),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
+                          _legendDot(kStageSeedlingShipColor, '모종'),
+                          const SizedBox(width: 5),
                           _legendDot(kStageTransplantColor, '정식'),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           _legendDot(kStageHarvestColor, '수확'),
+                          const SizedBox(width: 5),
+                          _legendDot(kStageCheckColor, '확인'),
+                          const SizedBox(width: 5),
+                          _legendDot(kStageEtcColor, '기타'),
                         ],
                       ),
                     ),
@@ -589,11 +593,7 @@ class _StackedTimelineRow extends StatelessWidget {
     final item = row.item;
     final isLot = item.isLot;
     final tl = CropVisualTimeline.build(item, parent: row.parent, now: today);
-    final summaryText = tl.points
-        .where((p) => !p.inherited)
-        .map((p) => '${p.stageLabel} ${p.span.displayLabel}')
-        .take(3)
-        .join(' → ');
+    final ownPoints = tl.points.where((p) => !p.inherited).toList();
 
     return InkWell(
       key: Key('timeline-label-${item.id}'),
@@ -609,9 +609,9 @@ class _StackedTimelineRow extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1단: 잘림 없는 풀-폭 제목 + 핵심 일정 요약
+            // 1단: 잘림 없는 풀-폭 제목 + 평가 뱃지
             Padding(
-              padding: EdgeInsets.fromLTRB(row.depth > 0 ? 12 : 10, 6, 10, 1),
+              padding: EdgeInsets.fromLTRB(row.depth > 0 ? 12 : 10, 6, 10, ownPoints.isNotEmpty ? 2 : 1),
               child: Row(
                 children: [
                   if (isLot && row.childCount > 0)
@@ -631,25 +631,16 @@ class _StackedTimelineRow extends StatelessWidget {
                     ),
                   Expanded(
                     child: Text(
-                      isLot
-                          ? '${item.shortCropVariety} · ${item.sourceName}${row.childCount > 0 ? ' (${row.childCount}농가)' : ''}'
-                          : '${item.displayTitle} · ${item.shortCropVariety}${item.quantityText.isNotEmpty ? ' · ${item.quantityText}' : ''}',
+                      item.rowHeadline(childCount: row.childCount, includeQuantity: true),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: isLot ? 12.5 : 12.5,
+                        fontSize: 12.5,
                         fontWeight: isLot ? FontWeight.w700 : FontWeight.w600,
                         color: kHangyeolInk,
                       ),
                     ),
                   ),
-                  if (summaryText.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      summaryText,
-                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kHangyeolMuted),
-                    ),
-                  ],
                   if (item.outcome != '진행중') ...[
                     const SizedBox(width: 5),
                     Container(
@@ -664,6 +655,33 @@ class _StackedTimelineRow extends StatelessWidget {
                 ],
               ),
             ),
+            // 1.5단: 단계별 7색 무지개 일정 칩 (모바일 오버플로우 방지)
+            if (ownPoints.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.fromLTRB(row.depth > 0 ? 12 : 10, 0, 10, 2),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final pt in ownPoints)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 5),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: pt.color.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${pt.stageLabel} ${pt.span.displayLabel}',
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: pt.color),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             // 2단: 월 눈금자에 정확히 정렬된 생육 기간 라인/바
             SizedBox(
               height: 36,
@@ -918,6 +936,7 @@ class CropCalendarView extends StatefulWidget {
     required this.byId,
     required this.seasonYear,
     required this.onTapItem,
+    this.onMonthChanged,
     this.now,
   });
 
@@ -925,6 +944,7 @@ class CropCalendarView extends StatefulWidget {
   final Map<String, CropStatusItem> byId;
   final int seasonYear;
   final ValueChanged<CropStatusItem> onTapItem;
+  final ValueChanged<DateTime>? onMonthChanged;
   final DateTime? now;
 
   @override
@@ -943,21 +963,34 @@ class _CropCalendarViewState extends State<CropCalendarView> {
     _initMonth();
   }
 
+  void _notifyMonth() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onMonthChanged?.call(_month);
+    });
+  }
+
   void _initMonth() {
     final t = _today;
     if (t.year == widget.seasonYear && cropExactEventCountForMonth(widget.items, t.year, t.month) > 0) {
       _month = DateTime(t.year, t.month, 1);
       _selected = _pickBestDayInMonth(t.year, t.month, preferred: t);
+      _notifyMonth();
       return;
     }
-    // 확정 일정이 가장 많은 월(또는 중앙 월)을 기본 선택해서 빈 달력이 뜨지 않도록 함
+    // 확정 일정이 가장 많은 월을 기본 선택해서 빈 달력이 뜨지 않도록 함
     final countsByMonth = <int, int>{};
-    final exactDates = <DateTime>[];
     for (final i in widget.items) {
-      for (final d in [i.transplantDate, i.sowDate, i.harvestDate, i.shipDate, i.nextCheckDate]) {
+      for (final d in [
+        i.shipDate,
+        i.sowDate,
+        i.seedlingShipDate,
+        i.transplantDate,
+        i.harvestDate,
+        i.nextCheckDate,
+        i.etcDate,
+      ]) {
         if (d?.startDate != null && d!.startDate!.year == widget.seasonYear) {
           countsByMonth[d.startDate!.month] = (countsByMonth[d.startDate!.month] ?? 0) + 1;
-          if (!isCalendarWideSpan(d)) exactDates.add(d.startDate!);
         }
       }
     }
@@ -972,6 +1005,7 @@ class _CropCalendarViewState extends State<CropCalendarView> {
       _month = DateTime(widget.seasonYear, 8, 1);
       _selected = DateTime(widget.seasonYear, 8, 1);
     }
+    _notifyMonth();
   }
 
   DateTime _pickBestDayInMonth(int year, int month, {DateTime? preferred}) {
@@ -1005,16 +1039,17 @@ class _CropCalendarViewState extends State<CropCalendarView> {
       _month = next;
       _selected = _pickBestDayInMonth(next.year, next.month);
     });
+    _notifyMonth();
   }
 
-  /// 일간 셀 안에 겹치지 않게 표시할 단계별 집계 칩 (예: 정식 2, 출고 1)
+  /// 일간 셀 안에 겹치지 않게 표시할 7단계 무지개 집계 칩 (예: 정식2, 모종1, 출고1)
   List<({String label, int count, Color color})> _summarizeDayStages(List<CropCalendarEvent> events) {
-    final order = ['정식', '파종', '수확', '출고', '확인'];
+    const order = ['출고', '파종', '모종', '정식', '수확', '확인', '기타'];
     final counts = <String, int>{};
     final colors = <String, Color>{};
     for (final ev in events) {
-      counts[ev.stageLabel] = (counts[ev.stageLabel] ?? 0) + 1;
-      colors[ev.stageLabel] = ev.color;
+      counts[ev.shortStageLabel] = (counts[ev.shortStageLabel] ?? 0) + 1;
+      colors[ev.shortStageLabel] = ev.color;
     }
     final out = <({String label, int count, Color color})>[];
     for (final k in order) {
@@ -1039,7 +1074,7 @@ class _CropCalendarViewState extends State<CropCalendarView> {
 
     return Column(
       children: [
-        // 1. 컴팩트 월 이동 + 월간 건수 요약
+        // 1. 상단 고정: 월 이동 + 월간 건수 요약
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 2, 10, 2),
           child: Row(
@@ -1076,159 +1111,222 @@ class _CropCalendarViewState extends State<CropCalendarView> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                   minimumSize: const Size(0, 28),
                 ),
-                onPressed: () => setState(() {
-                  _month = DateTime(_today.year, _today.month, 1);
-                  _selected = _today;
-                }),
+                onPressed: () {
+                  setState(() {
+                    _month = DateTime(_today.year, _today.month, 1);
+                    _selected = _today;
+                  });
+                  _notifyMonth();
+                },
                 child: const Text('오늘', style: TextStyle(fontSize: 11.5)),
               ),
             ],
           ),
         ),
+        const Divider(height: 1, color: kHangyeolDivider),
 
-        // 2. 월간 기간·예정 일정 1회 표시 스트립 (일간 중복 완전 제거!)
-        if (widePeriodEvents.isNotEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(10, 2, 10, 5),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  Text(
-                    '${_month.month}월 기간·예정:',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kHangyeolMuted),
-                  ),
-                  const SizedBox(width: 6),
-                  for (final ev in widePeriodEvents)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: InkWell(
-                        key: Key('calendar-wide-${ev.item.id}-${ev.stageLabel}'),
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => widget.onTapItem(ev.item),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: ev.color.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: ev.color.withValues(alpha: 0.45)),
-                          ),
-                          child: Text(
-                            '${ev.stageLabel}(${ev.dateLabel}) · ${ev.item.crop} ${ev.item.farmName.isNotEmpty ? ev.item.farmName : ev.item.sourceName}',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ev.color),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-
-        // 3. 요일 헤더
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
+        // 2. 달력 + 상세내용 전체 통합 스크롤 (분리 스크롤 제거 -> 시원하게 한 번에 스크롤!)
+        Expanded(
+          child: ListView(
+            key: const Key('calendar-unified-scroll'),
+            padding: const EdgeInsets.only(bottom: 72),
             children: [
-              for (final (idx, label) in const ['일', '월', '화', '수', '목', '금', '토'].indexed)
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: idx == 0
-                              ? const Color(0xffdc2626)
-                              : idx == 6
-                                  ? const Color(0xff2563eb)
-                                  : kHangyeolMuted,
+              // 7색 무지개 범례 슬림 바
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final entry in const [
+                        ('출고', kStageShipColor),
+                        ('파종', kStageSowColor),
+                        ('출고(모종)', kStageSeedlingShipColor),
+                        ('정식', kStageTransplantColor),
+                        ('수확', kStageHarvestColor),
+                        ('확인', kStageCheckColor),
+                        ('기타', kStageEtcColor),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(width: 7, height: 7, decoration: BoxDecoration(color: entry.$2, shape: BoxShape.circle)),
+                              const SizedBox(width: 3),
+                              Text(entry.$1, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kHangyeolMuted)),
+                            ],
+                          ),
                         ),
-                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 월간 기간·예정 일정 1회 표시 스트립 (일간 중복 완전 제거!)
+              if (widePeriodEvents.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 5),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Text(
+                          '${_month.month}월 기간·예정:',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kHangyeolMuted),
+                        ),
+                        const SizedBox(width: 6),
+                        for (final ev in widePeriodEvents)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: InkWell(
+                              key: Key('calendar-wide-${ev.item.id}-${ev.stageLabel}'),
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => widget.onTapItem(ev.item),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: ev.color.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: ev.color.withValues(alpha: 0.45)),
+                                ),
+                                child: Text(
+                                  '${ev.stageLabel}(${ev.dateLabel}) · ${ev.item.rowHeadline()}',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ev.color),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-            ],
-          ),
-        ),
-        const Divider(height: 1, color: kHangyeolDivider),
 
-        // 4. 컴팩트 달력 격자 (화면 상단 ~45%만 차지, 잘림 0%)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
-          child: Column(
-            children: [
-              for (var w = 0; w < weeks; w++)
-                Row(
+              // 요일 헤더
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
                   children: [
-                    for (var dow = 0; dow < 7; dow++)
+                    for (final (idx, label) in const ['일', '월', '화', '수', '목', '금', '토'].indexed)
                       Expanded(
-                        child: _buildDayCell(gridStart.add(Duration(days: w * 7 + dow))),
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: idx == 0
+                                    ? const Color(0xffdc2626)
+                                    : idx == 6
+                                        ? const Color(0xff2563eb)
+                                        : kHangyeolMuted,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                   ],
                 ),
-            ],
-          ),
-        ),
-
-        const Divider(height: 1, color: kHangyeolDivider),
-
-        // 5. 하단 고정: 선택한 날짜의 리스트 모드형 상세 카드 영역 (항상 화면에 바로 보임!)
-        Container(
-          color: const Color(0xfff7faf8),
-          padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
-          child: Row(
-            children: [
-              Text(
-                '${_selected.month}월 ${_selected.day}일 (${const ['월', '화', '수', '목', '금', '토', '일'][_selected.weekday - 1]})',
-                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
               ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                decoration: BoxDecoration(
-                  color: selectedEvents.isNotEmpty ? kHangyeolPrimary : kHangyeolChipUnselected,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${selectedEvents.length}건',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: selectedEvents.isNotEmpty ? Colors.white : kHangyeolMuted,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              const Text('카드를 누르면 상세·편집', style: TextStyle(fontSize: 11, color: kHangyeolSubtle)),
-            ],
-          ),
-        ),
-        Expanded(
-          child: selectedEvents.isEmpty
-              ? ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 72),
+              const Divider(height: 1, color: kHangyeolDivider),
+
+              // 달력 격자
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 3, 6, 6),
+                child: Column(
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        '선택한 날짜에 확정 일정이 없습니다. 색상이 표시된 날짜를 눌러보세요.',
-                        style: TextStyle(fontSize: 12.5, color: kHangyeolMuted),
+                    for (var w = 0; w < weeks; w++)
+                      Row(
+                        children: [
+                          for (var dow = 0; dow < 7; dow++)
+                            Expanded(
+                              child: _buildDayCell(gridStart.add(Duration(days: w * 7 + dow))),
+                            ),
+                        ],
                       ),
+                  ],
+                ),
+              ),
+
+              const Divider(height: 1, color: kHangyeolDivider),
+
+              // 선택한 날짜 헤더
+              Container(
+                color: const Color(0xfff7faf8),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Row(
+                  children: [
+                    Text(
+                      '${_selected.month}월 ${_selected.day}일 (${const ['월', '화', '수', '목', '금', '토', '일'][_selected.weekday - 1]})',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kHangyeolInk),
                     ),
-                    if (widePeriodEvents.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 4),
-                        child: Text(
-                          '${_month.month}월 기간·예정 일정 (${widePeriodEvents.length}건)',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: selectedEvents.isNotEmpty ? kHangyeolPrimary : kHangyeolChipUnselected,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${selectedEvents.length}건',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: selectedEvents.isNotEmpty ? Colors.white : kHangyeolMuted,
                         ),
                       ),
-                      for (final ev in widePeriodEvents)
+                    ),
+                    const Spacer(),
+                    const Text('카드를 누르면 상세·편집', style: TextStyle(fontSize: 11, color: kHangyeolSubtle)),
+                  ],
+                ),
+              ),
+
+              // 선택한 날짜의 리스트형 상세 카드 전체 (통합 스크롤로 시원하게 열람!)
+              if (selectedEvents.isEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 12, 14, 8),
+                  child: Text(
+                    '선택한 날짜에 확정 일정이 없습니다. 색상이 표시된 날짜를 눌러보세요.',
+                    style: TextStyle(fontSize: 12.5, color: kHangyeolMuted),
+                  ),
+                ),
+                if (widePeriodEvents.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                    child: Text(
+                      '${_month.month}월 기간·예정 일정 (${widePeriodEvents.length}건)',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Column(
+                      children: [
+                        for (final ev in widePeriodEvents)
+                          CropStatusRichCard(
+                            item: ev.item,
+                            parent: ev.item.parentId.isNotEmpty ? widget.byId[ev.item.parentId] : null,
+                            highlightBadge: '${ev.stageLabel} ${ev.dateLabel}',
+                            highlightColor: ev.color,
+                            now: _today,
+                            onTap: () => widget.onTapItem(ev.item),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ] else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                  child: Column(
+                    children: [
+                      for (final ev in selectedEvents)
                         CropStatusRichCard(
+                          key: Key('calendar-agenda-${ev.item.id}-${ev.stageLabel}'),
                           item: ev.item,
                           parent: ev.item.parentId.isNotEmpty ? widget.byId[ev.item.parentId] : null,
                           highlightBadge: '${ev.stageLabel} ${ev.dateLabel}',
@@ -1237,24 +1335,10 @@ class _CropCalendarViewState extends State<CropCalendarView> {
                           onTap: () => widget.onTapItem(ev.item),
                         ),
                     ],
-                  ],
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 72),
-                  itemCount: selectedEvents.length,
-                  itemBuilder: (context, index) {
-                    final ev = selectedEvents[index];
-                    return CropStatusRichCard(
-                      key: Key('calendar-agenda-${ev.item.id}-${ev.stageLabel}'),
-                      item: ev.item,
-                      parent: ev.item.parentId.isNotEmpty ? widget.byId[ev.item.parentId] : null,
-                      highlightBadge: '${ev.stageLabel} ${ev.dateLabel}',
-                      highlightColor: ev.color,
-                      now: _today,
-                      onTap: () => widget.onTapItem(ev.item),
-                    );
-                  },
+                  ),
                 ),
+            ],
+          ),
         ),
       ],
     );
@@ -1272,7 +1356,7 @@ class _CropCalendarViewState extends State<CropCalendarView> {
       borderRadius: BorderRadius.circular(8),
       onTap: () => setState(() => _selected = day),
       child: Container(
-        height: 46,
+        height: 52,
         margin: const EdgeInsets.all(1),
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
         decoration: BoxDecoration(

@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'crop_status_editor.dart';
 import 'crop_status_models.dart';
+import 'crop_status_print.dart';
 import 'crop_status_timeline.dart';
 import 'photo_repository.dart';
 
@@ -24,6 +26,7 @@ class CropStatusPage extends StatefulWidget {
     this.focusItemId,
     this.onFocusConsumed,
     this.now,
+    this.printDispatcher,
   });
 
   final AppsScriptPlatformClient client;
@@ -38,6 +41,7 @@ class CropStatusPage extends StatefulWidget {
   final String? focusItemId;
   final VoidCallback? onFocusConsumed;
   final DateTime? now;
+  final CropPrintDispatcher? printDispatcher;
 
   @override
   State<CropStatusPage> createState() => _CropStatusPageState();
@@ -49,6 +53,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
   bool _ready = true;
   String _error = '';
   int _selectedYear = 2026;
+  late DateTime _calendarMonth;
   String _selectedCrop = '';
   String _query = '';
   CropTodoBucket _bucket = CropTodoBucket.all;
@@ -61,7 +66,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
   int _loadVersion = 0;
   bool _filtersExpanded = false;
 
-  bool get _hasActiveFilter => _query.trim().isNotEmpty || _selectedCrop.isNotEmpty || _bucket != CropTodoBucket.all;
+  bool get _hasActiveFilter => _query.trim().isNotEmpty || _bucket != CropTodoBucket.all;
 
   DateTime get _today => cropDateOnly(widget.now ?? DateTime.now());
 
@@ -69,6 +74,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
   void initState() {
     super.initState();
     _selectedYear = _today.year;
+    _calendarMonth = DateTime(_selectedYear, _today.month, 1);
     _refresh();
   }
 
@@ -115,6 +121,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
         // 선택 연도에 데이터가 없고 2026년 데이터가 있으면 자동 선택
         if (parsed.isNotEmpty && !parsed.any((i) => i.seasonYear == _selectedYear)) {
           _selectedYear = parsed.first.seasonYear;
+          _calendarMonth = DateTime(_selectedYear, _calendarMonth.month, 1);
         }
       });
       _openFocusedIfPresent();
@@ -168,6 +175,16 @@ class _CropStatusPageState extends State<CropStatusPage> {
     }
     final list = set.toList()..sort((a, b) => a.compareTo(b));
     return list;
+  }
+
+  Map<String, int> get _cropCounts {
+    final map = <String, int>{};
+    for (final i in _yearItems) {
+      if (i.crop.isNotEmpty) {
+        map[i.crop] = (map[i.crop] ?? 0) + 1;
+      }
+    }
+    return map;
   }
 
   bool _matchesSearchAndCrop(CropStatusItem item) {
@@ -224,25 +241,12 @@ class _CropStatusPageState extends State<CropStatusPage> {
       }
     }
 
-    int compareDates(CropStatusItem a, CropStatusItem b) {
-      final da = a.transplantDate?.startDate ?? a.sowDate?.startDate ?? a.shipDate?.startDate ?? a.harvestDate?.startDate;
-      final db = b.transplantDate?.startDate ?? b.sowDate?.startDate ?? b.shipDate?.startDate ?? b.harvestDate?.startDate;
-      if (da != null && db != null) return da.compareTo(db);
-      if (da != null) return -1;
-      if (db != null) return 1;
-      return a.displayTitle.compareTo(b.displayTitle);
-    }
-
-    roots.sort((a, b) {
-      final c = a.crop.compareTo(b.crop);
-      if (c != 0) return c;
-      return compareDates(a, b);
-    });
+    roots.sort(compareCropStatusByCropVariety);
 
     final rows = <CropDisplayRow>[];
     for (final root in roots) {
       final kids = List<CropStatusItem>.from(childrenByLot[root.id] ?? const <CropStatusItem>[]);
-      kids.sort(compareDates);
+      kids.sort(compareCropStatusByCropVariety);
       final expanded = !_collapsedLots.contains(root.id);
       rows.add(CropDisplayRow(
         item: root,
@@ -281,7 +285,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
   Future<void> _openDetail(CropStatusItem item) async {
     final byId = _byId;
     final parent = item.parentId.isNotEmpty ? byId[item.parentId] : null;
-    final children = _items.where((c) => c.parentId == item.id).toList();
+    final children = _items.where((c) => c.parentId == item.id).toList()..sort(compareCropStatusByCropVariety);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -314,8 +318,208 @@ class _CropStatusPageState extends State<CropStatusPage> {
           Navigator.of(context).pop();
           _openDetail(target);
         },
+        printDispatcher: widget.printDispatcher,
+        now: _today,
       ),
     );
+  }
+
+  String get _filterSubtitle {
+    final parts = <String>[];
+    if (_bucket != CropTodoBucket.all) parts.add(_bucketLabel(_bucket));
+    if (_selectedCrop.isNotEmpty) parts.add('작물: $_selectedCrop');
+    if (_query.trim().isNotEmpty) parts.add('검색: ${_query.trim()}');
+    return parts.join(' · ');
+  }
+
+  Future<void> _openPrintDialog(List<CropStatusItem> filtered, List<CropDisplayRow> rows) async {
+    final defaultMode = switch (_viewMode) {
+      CropViewMode.timeline => CropPrintMode.timeline,
+      CropViewMode.calendar => CropPrintMode.calendar,
+      CropViewMode.list => CropPrintMode.list,
+    };
+    final calMonth = _calendarMonth.year == _selectedYear
+        ? _calendarMonth
+        : DateTime(_selectedYear, _calendarMonth.month, 1);
+
+    final picked = await showModalBottomSheet<CropPrintMode>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.print_outlined, size: 20, color: kHangyeolPrimary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('작황현황 프린터 인쇄 / PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                ),
+                Text('$_selectedYear년 · ${filtered.length}건', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              Platform.isAndroid
+                  ? '안드로이드 기본 인쇄 창이 열립니다. 무선 프린터나 PDF 저장을 선택할 수 있습니다.'
+                  : '브라우저 인쇄 창이 열립니다. 연결된 프린터 출력 또는 PDF 저장을 선택해 주세요.',
+              style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+            ),
+            const SizedBox(height: 10),
+            for (final opt in [
+              (
+                CropPrintMode.timeline,
+                '타임라인 + 일정 요약표 (A4 가로)',
+                '7색 생육 막대와 단계별 일정·메모를 한눈에 인쇄',
+                Icons.view_timeline_outlined,
+              ),
+              (
+                CropPrintMode.calendar,
+                '월간 캘린더 + 일자별 상세 (${calMonth.year}년 ${calMonth.month}월, A4 세로)',
+                '달력 격자와 해당 월 일자별 농가 상세표를 함께 인쇄',
+                Icons.calendar_month_outlined,
+              ),
+              (
+                CropPrintMode.list,
+                '전체 상세 리스트표 (A4 가로)',
+                '작물·농가·출고처·7색 일정·평가·메모를 표 형식으로 인쇄',
+                Icons.table_rows_outlined,
+              ),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: InkWell(
+                  key: Key('print-mode-${opt.$1.name}'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => Navigator.pop(ctx, opt.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: defaultMode == opt.$1 ? kHangyeolTint : kHangyeolSurface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolBorder,
+                        width: defaultMode == opt.$1 ? 1.3 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(opt.$4, size: 20, color: defaultMode == opt.$1 ? kHangyeolPrimary : kHangyeolMuted),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      opt.$2,
+                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                                    ),
+                                  ),
+                                  if (defaultMode == opt.$1)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(color: kHangyeolPrimary, borderRadius: BorderRadius.circular(8)),
+                                      child: const Text('현재 화면', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(opt.$3, style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _executePrint(picked, filtered, rows, calMonth);
+  }
+
+  Future<void> _executePrint(
+    CropPrintMode mode,
+    List<CropStatusItem> filtered,
+    List<CropDisplayRow> rows,
+    DateTime calMonth,
+  ) async {
+    final autoScript = !Platform.isAndroid;
+    late final String title;
+    late final String html;
+    late final bool landscape;
+
+    switch (mode) {
+      case CropPrintMode.timeline:
+        title = '한결씨드 $_selectedYear년 작황현황 타임라인';
+        html = buildCropTimelinePrintHtml(
+          rows: rows,
+          seasonYear: _selectedYear,
+          filterSubtitle: _filterSubtitle,
+          now: _today,
+          includeAutoPrintScript: autoScript,
+        );
+        landscape = true;
+        break;
+      case CropPrintMode.calendar:
+        title = '한결씨드 ${calMonth.year}년 ${calMonth.month}월 작황 캘린더';
+        html = buildCropCalendarPrintHtml(
+          items: filtered,
+          byId: _byId,
+          year: calMonth.year,
+          month: calMonth.month,
+          filterSubtitle: _filterSubtitle,
+          now: _today,
+          includeAutoPrintScript: autoScript,
+        );
+        landscape = false;
+        break;
+      case CropPrintMode.list:
+        title = '한결씨드 $_selectedYear년 작황현황 상세표';
+        html = buildCropListPrintHtml(
+          rows: rows,
+          seasonYear: _selectedYear,
+          filterSubtitle: _filterSubtitle,
+          now: _today,
+          includeAutoPrintScript: autoScript,
+        );
+        landscape = true;
+        break;
+    }
+
+    try {
+      final ok = await printCropStatusHtml(
+        title: title,
+        html: html,
+        landscape: landscape,
+        dispatcher: widget.printDispatcher,
+      );
+      if (!mounted) return;
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('인쇄 창을 열지 못했습니다.')),
+        );
+      } else if (!Platform.isAndroid && widget.printDispatcher == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('브라우저 인쇄 창을 열었습니다. 프린터 출력 또는 PDF 저장을 선택해 주세요.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('인쇄를 실행하지 못했습니다: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _clearSeedBatch() async {
@@ -371,9 +575,41 @@ class _CropStatusPageState extends State<CropStatusPage> {
       onRefresh: () => _refresh(force: true),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 72),
-        itemCount: rows.length,
+        itemCount: rows.length + 1,
         itemBuilder: (context, index) {
-          final row = rows[index];
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(2, 0, 2, 6),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final entry in const [
+                      ('출고', kStageShipColor),
+                      ('파종', kStageSowColor),
+                      ('출고(모종)', kStageSeedlingShipColor),
+                      ('정식', kStageTransplantColor),
+                      ('수확', kStageHarvestColor),
+                      ('확인', kStageCheckColor),
+                      ('기타', kStageEtcColor),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(width: 7, height: 7, decoration: BoxDecoration(color: entry.$2, shape: BoxShape.circle)),
+                            const SizedBox(width: 3),
+                            Text(entry.$1, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: entry.$2)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          }
+          final row = rows[index - 1];
           final item = row.item;
           return CropStatusRichCard(
             key: Key('list-item-${item.id}'),
@@ -414,18 +650,176 @@ class _CropStatusPageState extends State<CropStatusPage> {
     }
   }
 
+  Future<void> _openCropPickerSheet(List<String> crops, Map<String, int> counts) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('품목 빠른 선택', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kHangyeolInk)),
+                  ),
+                  Text('${crops.length}개 품목 · ${_yearItems.length}건', style: const TextStyle(fontSize: 12, color: kHangyeolMuted)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  hangyeolChoicePill(
+                    key: const Key('crop-picker-all'),
+                    label: '전체 (${_yearItems.length})',
+                    selected: _selectedCrop.isEmpty,
+                    onSelected: (_) => Navigator.pop(ctx, ''),
+                  ),
+                  for (final c in crops)
+                    hangyeolChoicePill(
+                      key: Key('crop-picker-$c'),
+                      label: '$c (${counts[c] ?? 0})',
+                      selected: _selectedCrop == c,
+                      onSelected: (_) => Navigator.pop(ctx, c),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedCrop = picked);
+    }
+  }
+
+  Widget _quickCropChip({
+    required Key key,
+    required String label,
+    required int count,
+    required bool selected,
+    required VoidCallback onTap,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(right: 5),
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+            decoration: BoxDecoration(
+              color: selected ? kHangyeolPrimary : kHangyeolSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected ? kHangyeolPrimary : kHangyeolDivider,
+                width: 0.9,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : kHangyeolInk,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? Colors.white.withValues(alpha: 0.85) : kHangyeolMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _quickCropFilterBar(List<String> crops, Map<String, int> counts) {
+    if (crops.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+      child: Row(
+        children: [
+          if (crops.length >= 5) ...[
+            InkWell(
+              key: const Key('quick-crop-picker'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _openCropPickerSheet(crops, counts),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: kHangyeolTint,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kHangyeolChipBorder),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('품목', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kHangyeolPrimary)),
+                    Icon(Icons.arrow_drop_down, size: 15, color: kHangyeolPrimary),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
+          Expanded(
+            child: SingleChildScrollView(
+              key: const Key('quick-crop-bar'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _quickCropChip(
+                    key: const Key('quick-crop-all'),
+                    label: '전체',
+                    count: _yearItems.length,
+                    selected: _selectedCrop.isEmpty,
+                    onTap: () => setState(() => _selectedCrop = ''),
+                  ),
+                  for (final c in crops)
+                    _quickCropChip(
+                      key: Key('quick-crop-$c'),
+                      label: c,
+                      count: counts[c] ?? 0,
+                      selected: _selectedCrop == c,
+                      onTap: () => setState(() => _selectedCrop = _selectedCrop == c ? '' : c),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredItems;
     final rows = _buildDisplayRows(filtered);
     final crops = _availableCrops;
+    final cropCounts = _cropCounts;
 
     return ColoredBox(
       color: kHangyeolCanvas,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 초슬림 1줄: 연도 + 건수 + 필터토글 + 등록 + 새로고침
+          // 초슬림 1줄: 연도 + 건수 + 필터토글 + 등록 + 인쇄 + 새로고침
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 4, 6, 3),
             child: Row(
@@ -442,7 +836,15 @@ class _CropStatusPageState extends State<CropStatusPage> {
                           .map((y) => DropdownMenuItem(value: y, child: Text('$y년', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))))
                           .toList(),
                       onChanged: (v) {
-                        if (v != null) setState(() => _selectedYear = v);
+                        if (v != null) {
+                          setState(() {
+                            _selectedYear = v;
+                            _calendarMonth = DateTime(v, _calendarMonth.month, 1);
+                            if (_selectedCrop.isNotEmpty && !_items.any((i) => i.seasonYear == v && i.crop == _selectedCrop)) {
+                              _selectedCrop = '';
+                            }
+                          });
+                        }
                       },
                     ),
                   ),
@@ -506,6 +908,15 @@ class _CropStatusPageState extends State<CropStatusPage> {
                     ),
                   ),
                 IconButton(
+                  key: const Key('crop-print-button'),
+                  tooltip: '프린터 인쇄 / PDF',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  padding: EdgeInsets.zero,
+                  onPressed: _loading ? null : () => _openPrintDialog(filtered, rows),
+                  icon: const Icon(Icons.print_outlined, size: 18),
+                ),
+                IconButton(
                   tooltip: '작황현황 새로고침',
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -563,6 +974,9 @@ class _CropStatusPageState extends State<CropStatusPage> {
             ),
           ),
 
+          // 3줄: 상단 품목 빠른 필터 바 (전체 + 품목별 원터치 칩 / 많을 땐 '품목 ▾' 전체 선택 시트)
+          _quickCropFilterBar(crops, cropCounts),
+
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           if (_error.isNotEmpty)
             Padding(
@@ -606,7 +1020,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
               ),
             ),
 
-          // 필터 접힘 상태에서 활성 필터가 있으면 1줄 요약 칩 표시
+          // 필터 접힘 상태에서 활성 필터(버킷/검색어)가 있으면 1줄 요약 칩 표시
           if (!_filtersExpanded && _hasActiveFilter)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
@@ -621,15 +1035,6 @@ class _CropStatusPageState extends State<CropStatusPage> {
                           visualDensity: VisualDensity.compact,
                           label: Text(_bucketLabel(_bucket), style: const TextStyle(fontSize: 11)),
                           onDeleted: () => setState(() => _bucket = CropTodoBucket.all),
-                        ),
-                      ),
-                    if (_selectedCrop.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InputChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text('작물: $_selectedCrop', style: const TextStyle(fontSize: 11)),
-                          onDeleted: () => setState(() => _selectedCrop = ''),
                         ),
                       ),
                     if (_query.trim().isNotEmpty)
@@ -677,57 +1082,28 @@ class _CropStatusPageState extends State<CropStatusPage> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: SizedBox(
-                      height: 36,
-                      child: TextField(
-                        key: const Key('crop-search-input'),
-                        controller: _searchCtrl,
-                        onChanged: (v) => setState(() => _query = v),
-                        style: const TextStyle(fontSize: 13),
-                        decoration: InputDecoration(
-                          hintText: '품종·농가·지역·육묘장·메모 검색',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          suffixIcon: _query.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.close, size: 16),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => _query = '');
-                                  },
-                                )
-                              : null,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                        ),
-                      ),
-                    ),
+              child: SizedBox(
+                height: 36,
+                child: TextField(
+                  key: const Key('crop-search-input'),
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: '품종·농가·지역·육묘장·메모 검색',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _query.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, size: 16),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          )
+                        : null,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                   ),
-                  if (crops.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 4,
-                      child: SizedBox(
-                        height: 36,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('crop-filter-$_selectedCrop'),
-                          initialValue: crops.contains(_selectedCrop) ? _selectedCrop : '',
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                          ),
-                          items: [
-                            const DropdownMenuItem(value: '', child: Text('전체 작물', style: TextStyle(fontSize: 12.5))),
-                            for (final c in crops) DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 12.5))),
-                          ],
-                          onChanged: (v) => setState(() => _selectedCrop = v ?? ''),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
           ],
@@ -756,6 +1132,7 @@ class _CropStatusPageState extends State<CropStatusPage> {
                   seasonYear: _selectedYear,
                   now: _today,
                   onTapItem: _openDetail,
+                  onMonthChanged: (m) => _calendarMonth = m,
                 ),
               CropViewMode.list => _listView(rows),
             },

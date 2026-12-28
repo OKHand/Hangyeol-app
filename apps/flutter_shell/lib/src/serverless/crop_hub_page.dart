@@ -5,6 +5,7 @@ import '../ui/hangyeol_theme.dart';
 import 'client.dart';
 import 'crop_status_models.dart';
 import 'crop_status_page.dart';
+import 'crop_status_print.dart';
 import 'photos.dart';
 
 /// 하단 '작황' 탭 통합 화면: 상단에서 [작황현황 | 작황 사진]을 1탭 전환하며 양방향 연동합니다.
@@ -24,6 +25,7 @@ class CropHubPage extends StatefulWidget {
     this.useAccountStorage = false,
     this.initialSubTab = 0,
     this.now,
+    this.printDispatcher,
   });
 
   final AppsScriptPlatformClient client;
@@ -39,6 +41,7 @@ class CropHubPage extends StatefulWidget {
   final bool useAccountStorage;
   final int initialSubTab; // 0: 작황현황, 1: 작황 사진
   final DateTime? now;
+  final CropPrintDispatcher? printDispatcher;
 
   @override
   State<CropHubPage> createState() => _CropHubPageState();
@@ -196,6 +199,7 @@ class _CropHubPageState extends State<CropHubPage> {
                   if (mounted) setState(() => _focusCropStatusId = null);
                 },
                 now: widget.now,
+                printDispatcher: widget.printDispatcher,
               ),
               _photosVisited
                   ? OnlinePhotosPage(

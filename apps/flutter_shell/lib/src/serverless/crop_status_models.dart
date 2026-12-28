@@ -5,12 +5,14 @@ const kCropOutcomes = ['진행중', '수확완료', '재배희망', '재확인�
 const kCropCategories = ['시교', '주요품종'];
 const kCropSeedBatch2026 = 'sample_2026_memo';
 
-/// 단계별 대표 색상
-const kStageShipColor = Color(0xff5b7083);
-const kStageSowColor = Color(0xffd97706);
-const kStageTransplantColor = Color(0xff1e6247);
-const kStageHarvestColor = Color(0xffc2410c);
-const kStageCheckColor = Color(0xff2563eb);
+/// 7단계 무지개(빨·주·노·초·파·남·보) 시인성 고대비 팔레트
+const kStageShipColor = Color(0xffdc2626); // 빨강: 종자출고
+const kStageSowColor = Color(0xffea580c); // 주황: 파종·직파
+const kStageSeedlingShipColor = Color(0xffca8a04); // 노랑(딥 골드): 출고(모종)
+const kStageTransplantColor = Color(0xff16a34a); // 초록: 정식
+const kStageHarvestColor = Color(0xff2563eb); // 파랑: 수확
+const kStageCheckColor = Color(0xff4338ca); // 남색: 확인·점검
+const kStageEtcColor = Color(0xff9333ea); // 보라: 기타
 
 DateTime cropDateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -180,9 +182,11 @@ class CropStatusItem {
     this.quantityText = '',
     this.shipDate,
     this.sowDate,
+    this.seedlingShipDate,
     this.transplantDate,
     this.harvestDate,
     this.nextCheckDate,
+    this.etcDate,
     this.stage = '예정',
     this.outcome = '진행중',
     this.memo = '',
@@ -210,11 +214,13 @@ class CropStatusItem {
   final String farmId;
   final String cultivationType;
   final String quantityText;
-  final CropDateSpan? shipDate;
-  final CropDateSpan? sowDate;
-  final CropDateSpan? transplantDate;
-  final CropDateSpan? harvestDate;
-  final CropDateSpan? nextCheckDate;
+  final CropDateSpan? shipDate; // 빨강: 종자출고
+  final CropDateSpan? sowDate; // 주황: 파종·직파
+  final CropDateSpan? seedlingShipDate; // 노랑: 출고(모종)
+  final CropDateSpan? transplantDate; // 초록: 정식
+  final CropDateSpan? harvestDate; // 파랑: 수확
+  final CropDateSpan? nextCheckDate; // 남색: 확인·점검
+  final CropDateSpan? etcDate; // 보라: 기타
   final String stage;
   final String outcome;
   final String memo;
@@ -233,25 +239,48 @@ class CropStatusItem {
   bool canEdit({required String email, required bool canCreate, required bool canManage}) =>
       canCreate && (canManage || createdBy == email);
 
-  String get displayTitle {
+  /// 출고처 또는 농가(지역 포함) 대표 명칭을 반환합니다. (항상 품목·품종보다 먼저 표시)
+  String get partyLabel {
     if (isLot) {
-      final head = '$crop${variety.isNotEmpty ? ' $variety' : ''}';
-      return sourceName.isNotEmpty ? '$head · $sourceName' : head;
+      if (sourceName.isNotEmpty) {
+        return region.isNotEmpty && !sourceName.contains(region) ? '$region $sourceName' : sourceName;
+      }
+      if (farmName.isNotEmpty) {
+        return region.isNotEmpty && !farmName.contains(region) ? '$region $farmName' : farmName;
+      }
+      if (region.isNotEmpty) return region;
+      return '출고 묶음';
     }
     if (farmName.isNotEmpty) {
-      return region.isNotEmpty ? '$region $farmName' : farmName;
+      return region.isNotEmpty && !farmName.contains(region) ? '$region $farmName' : farmName;
     }
     if (sourceName.isNotEmpty) {
-      return region.isNotEmpty ? '$region $sourceName' : sourceName;
+      return region.isNotEmpty && !sourceName.contains(region) ? '$region $sourceName' : sourceName;
     }
-    return '$crop${variety.isNotEmpty ? ' $variety' : ''}';
+    if (region.isNotEmpty) return region;
+    return '';
+  }
+
+  /// 단일 제목 표기: 출고처/농가 우선, 없을 때만 품목·품종으로 대체합니다.
+  String get displayTitle {
+    final party = partyLabel;
+    return party.isNotEmpty ? party : shortCropVariety;
+  }
+
+  /// 목록·타임라인·캘린더·인쇄 공통 1줄 제목: 항상 [출고처/농가] · [품목 · 품종] 순으로 통일.
+  String rowHeadline({int childCount = 0, bool includeQuantity = false}) {
+    final party = partyLabel;
+    final base = party.isNotEmpty ? '$party · $shortCropVariety' : shortCropVariety;
+    final qty = includeQuantity && !isLot && quantityText.isNotEmpty ? ' · $quantityText' : '';
+    final kids = isLot && childCount > 0 ? ' ($childCount농가)' : '';
+    return '$base$qty$kids';
   }
 
   String get shortCropVariety => variety.isNotEmpty ? '$crop · $variety' : crop;
 
   String get photoTargetFarm => farmName.isNotEmpty ? farmName : sourceName;
 
-  /// 하위 농가 건은 상위 출고 묶음의 출고/파종일을 참고 일정으로 이어서 표시할 수 있습니다.
+  /// 하위 농가 건은 상위 출고 묶음의 종자출고/파종일을 참고 일정으로 이어서 표시할 수 있습니다.
   CropDateSpan? effectiveShipDate(CropStatusItem? parent) => shipDate ?? parent?.shipDate;
   CropDateSpan? effectiveSowDate(CropStatusItem? parent) => sowDate ?? parent?.sowDate;
 
@@ -273,12 +302,16 @@ class CropStatusItem {
     bool clearShipDate = false,
     CropDateSpan? sowDate,
     bool clearSowDate = false,
+    CropDateSpan? seedlingShipDate,
+    bool clearSeedlingShipDate = false,
     CropDateSpan? transplantDate,
     bool clearTransplantDate = false,
     CropDateSpan? harvestDate,
     bool clearHarvestDate = false,
     CropDateSpan? nextCheckDate,
     bool clearNextCheckDate = false,
+    CropDateSpan? etcDate,
+    bool clearEtcDate = false,
     String? stage,
     String? outcome,
     String? memo,
@@ -301,9 +334,11 @@ class CropStatusItem {
         quantityText: quantityText ?? this.quantityText,
         shipDate: clearShipDate ? null : (shipDate ?? this.shipDate),
         sowDate: clearSowDate ? null : (sowDate ?? this.sowDate),
+        seedlingShipDate: clearSeedlingShipDate ? null : (seedlingShipDate ?? this.seedlingShipDate),
         transplantDate: clearTransplantDate ? null : (transplantDate ?? this.transplantDate),
         harvestDate: clearHarvestDate ? null : (harvestDate ?? this.harvestDate),
         nextCheckDate: clearNextCheckDate ? null : (nextCheckDate ?? this.nextCheckDate),
+        etcDate: clearEtcDate ? null : (etcDate ?? this.etcDate),
         stage: stage ?? this.stage,
         outcome: outcome ?? this.outcome,
         memo: memo ?? this.memo,
@@ -334,9 +369,11 @@ class CropStatusItem {
         quantityText: '${j['quantityText'] ?? ''}',
         shipDate: CropDateSpan.fromJson(j['shipDate']),
         sowDate: CropDateSpan.fromJson(j['sowDate']),
+        seedlingShipDate: CropDateSpan.fromJson(j['seedlingShipDate']),
         transplantDate: CropDateSpan.fromJson(j['transplantDate']),
         harvestDate: CropDateSpan.fromJson(j['harvestDate']),
         nextCheckDate: CropDateSpan.fromJson(j['nextCheckDate']),
+        etcDate: CropDateSpan.fromJson(j['etcDate']),
         stage: '${j['stage'] ?? '예정'}',
         outcome: '${j['outcome'] ?? '진행중'}',
         memo: '${j['memo'] ?? ''}',
@@ -369,9 +406,11 @@ class CropStatusItem {
         'quantityText': quantityText,
         'shipDate': shipDate?.toJson(),
         'sowDate': sowDate?.toJson(),
+        'seedlingShipDate': seedlingShipDate?.toJson(),
         'transplantDate': transplantDate?.toJson(),
         'harvestDate': harvestDate?.toJson(),
         'nextCheckDate': nextCheckDate?.toJson(),
+        'etcDate': etcDate?.toJson(),
         'stage': stage,
         'outcome': outcome,
         'memo': memo,
@@ -388,7 +427,7 @@ class CropMilestonePoint {
     this.inherited = false,
   });
 
-  final String key; // ship | sow | transplant | harvest | check
+  final String key; // ship | sow | seedlingShip | transplant | harvest | check | etc
   final String stageLabel;
   final CropDateSpan span;
   final Color color;
@@ -436,6 +475,9 @@ class CropVisualTimeline {
     if (sow != null) {
       points.add(CropMilestonePoint(key: 'sow', stageLabel: '파종', span: sow, color: kStageSowColor, inherited: sowInherited));
     }
+    if (item.seedlingShipDate != null) {
+      points.add(CropMilestonePoint(key: 'seedlingShip', stageLabel: '출고(모종)', span: item.seedlingShipDate!, color: kStageSeedlingShipColor));
+    }
     if (item.transplantDate != null) {
       points.add(CropMilestonePoint(key: 'transplant', stageLabel: '정식', span: item.transplantDate!, color: kStageTransplantColor));
     }
@@ -445,56 +487,38 @@ class CropVisualTimeline {
     if (item.nextCheckDate != null) {
       points.add(CropMilestonePoint(key: 'check', stageLabel: '확인', span: item.nextCheckDate!, color: kStageCheckColor));
     }
+    if (item.etcDate != null) {
+      points.add(CropMilestonePoint(key: 'etc', stageLabel: '기타', span: item.etcDate!, color: kStageEtcColor));
+    }
+
+    // 순서대로 존재하는 핵심 생육 단계(출고 -> 파종 -> 출고(모종) -> 정식 -> 수확)를 무지개 색상 구간선으로 연결
+    final orderedCore = <CropMilestonePoint>[
+      for (final p in points)
+        if (const {'ship', 'sow', 'seedlingShip', 'transplant', 'harvest'}.contains(p.key) && p.span.hasCalendarRange) p,
+    ];
 
     final segments = <CropLineSegment>[];
-    DateTime? shipStart = ship?.startDate;
-    DateTime? sowStart = sow?.startDate;
-    DateTime? sowEnd = sow?.endDate;
-    DateTime? transStart = item.transplantDate?.startDate;
-    DateTime? transEnd = item.transplantDate?.endDate;
-    DateTime? harvestEnd = item.harvestDate?.endDate;
-
-    // 1. 출고 -> 파종 (또는 파종 없이 출고 -> 정식)
-    if (shipStart != null && sowStart != null && !sowStart.isBefore(shipStart)) {
-      segments.add(CropLineSegment(
-        start: shipStart,
-        end: sowEnd ?? sowStart,
-        color: kStageShipColor,
-        label: '출고→파종',
-        dashed: (ship?.planned ?? false) || (sow?.planned ?? false),
-      ));
-    } else if (shipStart != null && sowStart == null && transStart != null && !transStart.isBefore(shipStart)) {
-      segments.add(CropLineSegment(
-        start: shipStart,
-        end: transStart,
-        color: kStageSowColor,
-        label: '육묘·정식준비',
-        dashed: (ship?.planned ?? false) || (item.transplantDate?.planned ?? false),
-      ));
+    for (var i = 0; i + 1 < orderedCore.length; i++) {
+      final from = orderedCore[i];
+      final to = orderedCore[i + 1];
+      final s = from.span.startDate;
+      final e = to.span.endDate ?? to.span.startDate;
+      if (s != null && e != null && !e.isBefore(s)) {
+        // 구간 색상은 출발 단계의 무지개 색을 따라가도록 설정 (출고→빨, 파종→주, 출고(모종)→노, 정식→초)
+        segments.add(CropLineSegment(
+          start: s,
+          end: e,
+          color: from.color,
+          label: '${from.stageLabel}→${to.stageLabel}',
+          dashed: from.span.planned || to.span.planned,
+        ));
+      }
     }
 
-    // 2. 파종 -> 정식 (육묘기)
-    if (sowStart != null && transStart != null && !transStart.isBefore(sowStart)) {
-      segments.add(CropLineSegment(
-        start: sowStart,
-        end: transEnd ?? transStart,
-        color: kStageSowColor,
-        label: '육묘기',
-        dashed: (sow?.planned ?? false) || (item.transplantDate?.planned ?? false),
-      ));
-    }
-
-    // 3. 정식 -> 수확 (재배기)
-    if (transStart != null && harvestEnd != null && !harvestEnd.isBefore(transStart)) {
-      segments.add(CropLineSegment(
-        start: transStart,
-        end: harvestEnd,
-        color: kStageTransplantColor,
-        label: '재배기',
-        dashed: (item.transplantDate?.planned ?? false) || (item.harvestDate?.planned ?? false),
-      ));
-    } else if (transStart != null && harvestEnd == null && item.stage != '수확완료') {
-      // 정식 후 수확 미입력: 진행 중임을 시각적으로 선으로 연결 (오늘 또는 정식+45일 중 적절한 구간)
+    // 정식 후 수확 미입력 시: 초록색 재배 진행중 오픈 바 추가
+    final transStart = item.transplantDate?.startDate;
+    final harvestEnd = item.harvestDate?.endDate;
+    if (transStart != null && harvestEnd == null && item.stage != '수확완료') {
       final defaultEnd = transStart.add(const Duration(days: 45));
       final liveEnd = today.isAfter(transStart) && today.difference(transStart).inDays <= 180
           ? (today.isAfter(defaultEnd) ? today : defaultEnd)
@@ -506,23 +530,6 @@ class CropVisualTimeline {
         label: '재배중',
         dashed: item.transplantDate?.planned == true,
         openEnded: true,
-      ));
-    } else if (sowStart != null && transStart == null && harvestEnd != null && !harvestEnd.isBefore(sowStart)) {
-      // 직파 -> 수확
-      segments.add(CropLineSegment(
-        start: sowStart,
-        end: harvestEnd,
-        color: kStageTransplantColor,
-        label: '직파재배',
-        dashed: (sow?.planned ?? false) || (item.harvestDate?.planned ?? false),
-      ));
-    } else if (shipStart != null && sowStart == null && transStart == null && harvestEnd != null && !harvestEnd.isBefore(shipStart)) {
-      segments.add(CropLineSegment(
-        start: shipStart,
-        end: harvestEnd,
-        color: kStageTransplantColor,
-        label: '재배완료',
-        dashed: item.harvestDate?.planned == true,
       ));
     }
 
@@ -536,9 +543,15 @@ bool cropMatchesBucket(CropStatusItem item, CropTodoBucket bucket, {CropStatusIt
   if (bucket == CropTodoBucket.all) return true;
   final today = cropDateOnly(now ?? DateTime.now());
   final soonEnd = today.add(const Duration(days: 14));
-  final dates = [item.shipDate, item.sowDate, item.transplantDate, item.harvestDate, item.nextCheckDate]
-      .whereType<CropDateSpan>()
-      .toList();
+  final dates = [
+    item.shipDate,
+    item.sowDate,
+    item.seedlingShipDate,
+    item.transplantDate,
+    item.harvestDate,
+    item.nextCheckDate,
+    item.etcDate,
+  ].whereType<CropDateSpan>().toList();
 
   switch (bucket) {
     case CropTodoBucket.upcoming:
@@ -619,6 +632,7 @@ class CropCalendarEvent {
   const CropCalendarEvent({
     required this.item,
     required this.stageLabel,
+    required this.shortStageLabel,
     required this.dateLabel,
     required this.color,
     required this.planned,
@@ -630,6 +644,7 @@ class CropCalendarEvent {
 
   final CropStatusItem item;
   final String stageLabel;
+  final String shortStageLabel;
   final String dateLabel;
   final Color color;
   final bool planned;
@@ -638,6 +653,72 @@ class CropCalendarEvent {
   final bool isMultiDay;
   final bool isWidePeriod;
 }
+
+final _naturalTokenRe = RegExp(r'\d+|\D+');
+
+int _compareNaturalText(String a, String b) {
+  final sa = a.trim().toLowerCase();
+  final sb = b.trim().toLowerCase();
+  if (sa == sb) return 0;
+  final ta = _naturalTokenRe.allMatches(sa).map((m) => m.group(0)!).toList();
+  final tb = _naturalTokenRe.allMatches(sb).map((m) => m.group(0)!).toList();
+  final len = ta.length < tb.length ? ta.length : tb.length;
+  for (var i = 0; i < len; i++) {
+    final na = int.tryParse(ta[i]);
+    final nb = int.tryParse(tb[i]);
+    final cmp = (na != null && nb != null) ? na.compareTo(nb) : ta[i].compareTo(tb[i]);
+    if (cmp != 0) return cmp;
+  }
+  return ta.length.compareTo(tb.length);
+}
+
+/// 모든 보기 방식(타임라인·캘린더·리스트·인쇄) 공통 정렬: 품목(crop) → 품종(variety) → 묶음 우선 → 출고처/농가 → 일정순.
+int compareCropStatusByCropVariety(CropStatusItem a, CropStatusItem b) {
+  final cropCmp = _compareNaturalText(a.crop, b.crop);
+  if (cropCmp != 0) return cropCmp;
+  final varCmp = _compareNaturalText(a.variety, b.variety);
+  if (varCmp != 0) return varCmp;
+  if (a.isLot != b.isLot) return a.isLot ? -1 : 1;
+  final partyCmp = _compareNaturalText(a.displayTitle, b.displayTitle);
+  if (partyCmp != 0) return partyCmp;
+  final da = a.transplantDate?.startDate ??
+      a.seedlingShipDate?.startDate ??
+      a.sowDate?.startDate ??
+      a.shipDate?.startDate ??
+      a.harvestDate?.startDate ??
+      a.etcDate?.startDate;
+  final db = b.transplantDate?.startDate ??
+      b.seedlingShipDate?.startDate ??
+      b.sowDate?.startDate ??
+      b.shipDate?.startDate ??
+      b.harvestDate?.startDate ??
+      b.etcDate?.startDate;
+  if (da != null && db != null) return da.compareTo(db);
+  if (da != null) return -1;
+  if (db != null) return 1;
+  return a.id.compareTo(b.id);
+}
+
+int _stageRank(String stageLabel) => switch (stageLabel) {
+      '출고' => 0,
+      '파종' => 1,
+      '출고(모종)' => 2,
+      '정식' => 3,
+      '수확' => 4,
+      '확인' => 5,
+      '기타' => 6,
+      _ => 7,
+    };
+
+List<(String, String, CropDateSpan?, Color)> _itemStageSlots(CropStatusItem item) => [
+      ('출고', '출고', item.shipDate, kStageShipColor),
+      ('파종', '파종', item.sowDate, kStageSowColor),
+      ('출고(모종)', '모종', item.seedlingShipDate, kStageSeedlingShipColor),
+      ('정식', '정식', item.transplantDate, kStageTransplantColor),
+      ('수확', '수확', item.harvestDate, kStageHarvestColor),
+      ('확인', '확인', item.nextCheckDate, kStageCheckColor),
+      ('기타', '기타', item.etcDate, kStageEtcColor),
+    ];
 
 List<CropCalendarEvent> cropEventsForDay(
   List<CropStatusItem> items,
@@ -648,14 +729,7 @@ List<CropCalendarEvent> cropEventsForDay(
   final target = cropDateOnly(day);
   final out = <CropCalendarEvent>[];
   for (final item in items) {
-    final slots = <(String, CropDateSpan?, Color)>[
-      ('출고', item.shipDate, kStageShipColor),
-      ('파종', item.sowDate, kStageSowColor),
-      ('정식', item.transplantDate, kStageTransplantColor),
-      ('수확', item.harvestDate, kStageHarvestColor),
-      ('확인', item.nextCheckDate, kStageCheckColor),
-    ];
-    for (final (stageLabel, span, color) in slots) {
+    for (final (stageLabel, shortLabel, span, color) in _itemStageSlots(item)) {
       if (span == null) continue;
       final wide = isCalendarWideSpan(span);
       if (wide && !includeWidePeriods) continue;
@@ -666,6 +740,7 @@ List<CropCalendarEvent> cropEventsForDay(
         out.add(CropCalendarEvent(
           item: item,
           stageLabel: stageLabel,
+          shortStageLabel: shortLabel,
           dateLabel: span.displayLabel,
           color: color,
           planned: span.planned,
@@ -677,10 +752,15 @@ List<CropCalendarEvent> cropEventsForDay(
       }
     }
   }
+  out.sort((a, b) {
+    final cmp = compareCropStatusByCropVariety(a.item, b.item);
+    if (cmp != 0) return cmp;
+    return _stageRank(a.stageLabel).compareTo(_stageRank(b.stageLabel));
+  });
   return out;
 }
 
-/// 해당 월에 걸치는 월/초·중·하순/장기 기간 일정을 중복 없이 1건씩 반환합니다.
+/// 해당 월에 걸치는 월/초·중·하순/장기 기간 일정을 중복 없이 1건씩 반환합니다. (품목 → 품종순 정렬)
 List<CropCalendarEvent> cropWidePeriodEventsForMonth(
   List<CropStatusItem> items,
   int year,
@@ -690,14 +770,7 @@ List<CropCalendarEvent> cropWidePeriodEventsForMonth(
   final monthEnd = DateTime(year, month + 1, 0);
   final out = <CropCalendarEvent>[];
   for (final item in items) {
-    final slots = <(String, CropDateSpan?, Color)>[
-      ('출고', item.shipDate, kStageShipColor),
-      ('파종', item.sowDate, kStageSowColor),
-      ('정식', item.transplantDate, kStageTransplantColor),
-      ('수확', item.harvestDate, kStageHarvestColor),
-      ('확인', item.nextCheckDate, kStageCheckColor),
-    ];
-    for (final (stageLabel, span, color) in slots) {
+    for (final (stageLabel, shortLabel, span, color) in _itemStageSlots(item)) {
       if (span == null || !isCalendarWideSpan(span)) continue;
       final s = span.startDate;
       final e = span.endDate ?? s;
@@ -706,6 +779,7 @@ List<CropCalendarEvent> cropWidePeriodEventsForMonth(
         out.add(CropCalendarEvent(
           item: item,
           stageLabel: stageLabel,
+          shortStageLabel: shortLabel,
           dateLabel: span.displayLabel,
           color: color,
           planned: span.planned,
@@ -717,6 +791,11 @@ List<CropCalendarEvent> cropWidePeriodEventsForMonth(
       }
     }
   }
+  out.sort((a, b) {
+    final cmp = compareCropStatusByCropVariety(a.item, b.item);
+    if (cmp != 0) return cmp;
+    return _stageRank(a.stageLabel).compareTo(_stageRank(b.stageLabel));
+  });
   return out;
 }
 
@@ -726,7 +805,7 @@ int cropExactEventCountForMonth(List<CropStatusItem> items, int year, int month)
   final monthEnd = DateTime(year, month + 1, 0);
   var count = 0;
   for (final item in items) {
-    for (final span in [item.shipDate, item.sowDate, item.transplantDate, item.harvestDate, item.nextCheckDate]) {
+    for (final (_, _, span, _) in _itemStageSlots(item)) {
       if (span == null || isCalendarWideSpan(span)) continue;
       final s = span.startDate;
       final e = span.endDate ?? s;
