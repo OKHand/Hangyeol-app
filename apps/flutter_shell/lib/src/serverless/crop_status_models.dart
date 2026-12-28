@@ -600,6 +600,20 @@ Color outcomeChipFg(String outcome) {
   }
 }
 
+/// 월 전체·초/중/하순·6일 이상 장기 구간은 일간 달력 셀에 매일 반복하지 않고
+/// 월간 기간 일정 배너에 1회만 깔끔하게 표시합니다.
+bool isCalendarWideSpan(CropDateSpan span) {
+  if (const {'month', 'early_month', 'mid_month', 'late_month'}.contains(span.precision)) {
+    return true;
+  }
+  final s = span.startDate;
+  final e = span.endDate ?? s;
+  if (s != null && e != null && e.difference(s).inDays >= 6) {
+    return true;
+  }
+  return false;
+}
+
 /// 캘린더의 특정 날짜(day)에 걸치는 일정 이벤트 요약.
 class CropCalendarEvent {
   const CropCalendarEvent({
@@ -611,6 +625,7 @@ class CropCalendarEvent {
     required this.isRangeStart,
     required this.isRangeEnd,
     required this.isMultiDay,
+    this.isWidePeriod = false,
   });
 
   final CropStatusItem item;
@@ -621,12 +636,14 @@ class CropCalendarEvent {
   final bool isRangeStart;
   final bool isRangeEnd;
   final bool isMultiDay;
+  final bool isWidePeriod;
 }
 
 List<CropCalendarEvent> cropEventsForDay(
   List<CropStatusItem> items,
   DateTime day, {
   Map<String, CropStatusItem>? byId,
+  bool includeWidePeriods = false,
 }) {
   final target = cropDateOnly(day);
   final out = <CropCalendarEvent>[];
@@ -640,6 +657,8 @@ List<CropCalendarEvent> cropEventsForDay(
     ];
     for (final (stageLabel, span, color) in slots) {
       if (span == null) continue;
+      final wide = isCalendarWideSpan(span);
+      if (wide && !includeWidePeriods) continue;
       final s = span.startDate;
       final e = span.endDate ?? s;
       if (s == null || e == null) continue;
@@ -653,9 +672,111 @@ List<CropCalendarEvent> cropEventsForDay(
           isRangeStart: target == s,
           isRangeEnd: target == e,
           isMultiDay: s != e,
+          isWidePeriod: wide,
         ));
       }
     }
   }
   return out;
+}
+
+/// 해당 월에 걸치는 월/초·중·하순/장기 기간 일정을 중복 없이 1건씩 반환합니다.
+List<CropCalendarEvent> cropWidePeriodEventsForMonth(
+  List<CropStatusItem> items,
+  int year,
+  int month,
+) {
+  final monthStart = DateTime(year, month, 1);
+  final monthEnd = DateTime(year, month + 1, 0);
+  final out = <CropCalendarEvent>[];
+  for (final item in items) {
+    final slots = <(String, CropDateSpan?, Color)>[
+      ('출고', item.shipDate, kStageShipColor),
+      ('파종', item.sowDate, kStageSowColor),
+      ('정식', item.transplantDate, kStageTransplantColor),
+      ('수확', item.harvestDate, kStageHarvestColor),
+      ('확인', item.nextCheckDate, kStageCheckColor),
+    ];
+    for (final (stageLabel, span, color) in slots) {
+      if (span == null || !isCalendarWideSpan(span)) continue;
+      final s = span.startDate;
+      final e = span.endDate ?? s;
+      if (s == null || e == null) continue;
+      if (!e.isBefore(monthStart) && !s.isAfter(monthEnd)) {
+        out.add(CropCalendarEvent(
+          item: item,
+          stageLabel: stageLabel,
+          dateLabel: span.displayLabel,
+          color: color,
+          planned: span.planned,
+          isRangeStart: true,
+          isRangeEnd: true,
+          isMultiDay: true,
+          isWidePeriod: true,
+        ));
+      }
+    }
+  }
+  return out;
+}
+
+/// 해당 월에 확정/단기 일정이 몇 건 있는지 계산합니다.
+int cropExactEventCountForMonth(List<CropStatusItem> items, int year, int month) {
+  final monthStart = DateTime(year, month, 1);
+  final monthEnd = DateTime(year, month + 1, 0);
+  var count = 0;
+  for (final item in items) {
+    for (final span in [item.shipDate, item.sowDate, item.transplantDate, item.harvestDate, item.nextCheckDate]) {
+      if (span == null || isCalendarWideSpan(span)) continue;
+      final s = span.startDate;
+      final e = span.endDate ?? s;
+      if (s == null || e == null) continue;
+      if (!e.isBefore(monthStart) && !s.isAfter(monthEnd)) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
+/// 타임라인에 실제 일정이 분포한 시작월~종료월 범위를 계산합니다 (빈 겨울 월 제거).
+({DateTime start, DateTime end}) cropTimelineActiveBounds(
+  List<CropStatusItem> items,
+  int seasonYear, {
+  Map<String, CropStatusItem>? byId,
+  DateTime? now,
+}) {
+  int? minMonth;
+  int? maxMonth;
+  for (final item in items) {
+    final parent = item.parentId.isNotEmpty && byId != null ? byId[item.parentId] : null;
+    final tl = CropVisualTimeline.build(item, parent: parent, now: now);
+    for (final pt in tl.points) {
+      final s = pt.span.startDate;
+      final e = pt.span.endDate ?? s;
+      if (s != null && s.year == seasonYear) {
+        minMonth = minMonth == null ? s.month : (s.month < minMonth ? s.month : minMonth);
+      }
+      if (e != null && e.year == seasonYear) {
+        maxMonth = maxMonth == null ? e.month : (e.month > maxMonth ? e.month : maxMonth);
+      }
+    }
+    for (final seg in tl.segments) {
+      if (seg.start.year == seasonYear) {
+        minMonth = minMonth == null ? seg.start.month : (seg.start.month < minMonth ? seg.start.month : minMonth);
+      }
+      if (seg.end.year == seasonYear) {
+        maxMonth = maxMonth == null ? seg.end.month : (seg.end.month > maxMonth ? seg.end.month : maxMonth);
+      }
+    }
+  }
+  if (minMonth == null || maxMonth == null) {
+    return (start: DateTime(seasonYear, 1, 1), end: DateTime(seasonYear, 12, 31));
+  }
+  final startMonth = minMonth.clamp(1, 12);
+  final endMonth = maxMonth.clamp(startMonth, 12);
+  return (
+    start: DateTime(seasonYear, startMonth, 1),
+    end: DateTime(seasonYear, endMonth + 1, 0),
+  );
 }

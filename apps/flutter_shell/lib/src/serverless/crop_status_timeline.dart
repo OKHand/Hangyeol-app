@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../ui/hangyeol_theme.dart';
 import 'crop_status_models.dart';
 
-enum CropTimelineZoom { month, quarter, year }
+enum CropTimelineZoom { season, quarter, month }
 
 class CropDisplayRow {
   const CropDisplayRow({
@@ -21,7 +21,185 @@ class CropDisplayRow {
   final bool expanded;
 }
 
-/// 파종·정식·수확 구간을 캘린더 시간축 위에 선/바로 연결해 보여주는 간트형 타임라인 뷰.
+/// 리스트 뷰 · 캘린더 하단 상세 · 타임라인 미정 영역에서 공통 사용하는 풀 정보 카드.
+class CropStatusRichCard extends StatelessWidget {
+  const CropStatusRichCard({
+    super.key,
+    required this.item,
+    this.parent,
+    this.depth = 0,
+    this.childCount = 0,
+    this.expanded = true,
+    this.highlightBadge,
+    this.highlightColor,
+    this.onToggleExpand,
+    this.onTap,
+    this.now,
+  });
+
+  final CropStatusItem item;
+  final CropStatusItem? parent;
+  final int depth;
+  final int childCount;
+  final bool expanded;
+  final String? highlightBadge;
+  final Color? highlightColor;
+  final VoidCallback? onToggleExpand;
+  final VoidCallback? onTap;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final tl = CropVisualTimeline.build(item, parent: parent, now: now);
+    final isLot = item.isLot;
+    final metaParts = <String>[
+      if (item.quantityText.isNotEmpty) item.quantityText,
+      if (item.cultivationType.isNotEmpty) item.cultivationType,
+      if (item.controlVariety.isNotEmpty) '대비종: ${item.controlVariety}',
+      if (!isLot && item.sourceName.isNotEmpty && item.sourceName != item.farmName) '출고처: ${item.sourceName}',
+    ];
+
+    return Container(
+      margin: EdgeInsets.fromLTRB(depth > 0 ? 14 : 0, 3, 0, 3),
+      decoration: BoxDecoration(
+        color: isLot ? const Color(0xfff4f8f5) : kHangyeolCanvas,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: isLot ? kHangyeolChipBorder : kHangyeolDivider),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (isLot && childCount > 0 && onToggleExpand != null)
+                    InkWell(
+                      onTap: onToggleExpand,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(expanded ? Icons.expand_more : Icons.chevron_right, size: 18, color: kHangyeolPrimary),
+                      ),
+                    )
+                  else if (depth > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 5),
+                      child: Text('└', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
+                    ),
+                  if (highlightBadge != null && highlightBadge!.isNotEmpty) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (highlightColor ?? kHangyeolPrimary).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Text(
+                        highlightBadge!,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: highlightColor ?? kHangyeolPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                  Expanded(
+                    child: Text(
+                      isLot
+                          ? '${item.shortCropVariety} · ${item.sourceName.isNotEmpty ? item.sourceName : '묶음'}${childCount > 0 ? ' ($childCount농가)' : ''}'
+                          : '${item.displayTitle} · ${item.shortCropVariety}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: outcomeChipBg(item.outcome),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      item.outcome,
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: outcomeChipFg(item.outcome)),
+                    ),
+                  ),
+                ],
+              ),
+              if (tl.points.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  children: [
+                    for (final pt in tl.points)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: pt.color.withValues(alpha: pt.inherited ? 0.08 : 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${pt.stageLabel} ${pt.span.displayLabel}${pt.inherited ? '(묶음)' : ''}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: pt.inherited ? FontWeight.w500 : FontWeight.w700,
+                            color: pt.color,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              if (metaParts.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    metaParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                  ),
+                ),
+              if (item.todoMemo.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '할 일: ${item.todoMemo}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xff92400e)),
+                  ),
+                ),
+              if (item.memo.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    item.memo,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: kHangyeolMuted, height: 1.35),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 모바일 시인성을 극대화한 풀-폭 스택형 생육 타임라인 뷰.
+/// - 실제 일정이 존재하는 활성 월 범위(예: 4월~11월)에 자동 맞춤 (빈 1~2월 화면 제거)
+/// - 상단: 풀-폭 작물·품종·농가·일정 텍스트 (잘림 없음)
+/// - 하단: 고정 월 눈금자에 정확히 정렬된 굵은 생육 구간 선/바 (출고→파종→정식→수확)
 class CropTimelineView extends StatefulWidget {
   const CropTimelineView({
     super.key,
@@ -45,24 +223,29 @@ class CropTimelineView extends StatefulWidget {
 class _CropTimelineViewState extends State<CropTimelineView> {
   final _hScroll = ScrollController();
   final _headerScroll = ScrollController();
-  CropTimelineZoom _zoom = CropTimelineZoom.quarter;
+  CropTimelineZoom _zoom = CropTimelineZoom.season;
   bool _syncing = false;
-  bool _didInitialScroll = false;
+  bool _showUndated = true;
+  int _lastRowCount = 0;
 
   DateTime get _today => cropDateOnly(widget.now ?? DateTime.now());
-  DateTime get _rangeStart => DateTime(widget.seasonYear, 1, 1);
-  DateTime get _rangeEnd => DateTime(widget.seasonYear, 12, 31);
-  int get _totalDays => _rangeEnd.difference(_rangeStart).inDays + 1;
 
-  double get _dayWidth {
-    switch (_zoom) {
-      case CropTimelineZoom.month:
-        return 14.0;
-      case CropTimelineZoom.quarter:
-        return 6.4;
-      case CropTimelineZoom.year:
-        return 2.8;
+  Map<String, CropStatusItem> get _byId => {for (final r in widget.rows) r.item.id: r.item};
+
+  ({DateTime start, DateTime end}) get _bounds {
+    final active = cropTimelineActiveBounds(
+      widget.rows.map((r) => r.item).toList(),
+      widget.seasonYear,
+      byId: _byId,
+      now: _today,
+    );
+    // 월 줌·분기 줌에서 오늘이 같은 연도면 오늘까지 포함
+    if (_today.year == widget.seasonYear) {
+      final start = _today.isBefore(active.start) ? DateTime(widget.seasonYear, _today.month, 1) : active.start;
+      final end = _today.isAfter(active.end) ? DateTime(widget.seasonYear, _today.month + 1, 0) : active.end;
+      return (start: start, end: end);
     }
+    return active;
   }
 
   @override
@@ -80,49 +263,57 @@ class _CropTimelineViewState extends State<CropTimelineView> {
       _hScroll.jumpTo(_headerScroll.offset.clamp(0.0, _hScroll.position.maxScrollExtent));
       _syncing = false;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToFocus(animate: false));
   }
 
   @override
   void didUpdateWidget(covariant CropTimelineView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.seasonYear != widget.seasonYear) {
-      _didInitialScroll = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToFocus(animate: false));
+    if (widget.rows.length != _lastRowCount || oldWidget.seasonYear != widget.seasonYear) {
+      _lastRowCount = widget.rows.length;
+      if (_zoom != CropTimelineZoom.season) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToFocus(animate: false));
+      }
     }
   }
 
   DateTime _focusDate() {
-    // 오늘이 해당 연도 안에 있으면 오늘 기준, 아니면 데이터가 가장 많은 월 기준
-    if (_today.year == widget.seasonYear) return _today;
     final anchors = <DateTime>[];
     for (final row in widget.rows) {
       final tl = CropVisualTimeline.build(row.item, parent: row.parent, now: _today);
       for (final p in tl.points) {
-        if (p.anchor != null) anchors.add(p.anchor!);
+        if (p.anchor != null && p.anchor!.year == widget.seasonYear) anchors.add(p.anchor!);
       }
     }
-    if (anchors.isEmpty) return DateTime(widget.seasonYear, 7, 1);
-    anchors.sort();
-    return anchors[anchors.length ~/ 2];
+    if (anchors.isNotEmpty) {
+      anchors.sort();
+      // 오늘 근처 일정이 있으면 오늘 기준, 아니면 일정이 가장 밀집한 중앙 위치로 이동
+      if (_today.year == widget.seasonYear &&
+          anchors.any((d) => (d.difference(_today).inDays).abs() <= 45)) {
+        return _today;
+      }
+      return anchors[anchors.length ~/ 2];
+    }
+    return _today.year == widget.seasonYear ? _today : DateTime(widget.seasonYear, 7, 1);
   }
 
-  void _scrollToDate(DateTime target, {bool animate = true}) {
+  void _scrollToDate(DateTime target, {required double dayWidth, required DateTime rangeStart, required int totalDays, bool animate = true}) {
     if (!_hScroll.hasClients) return;
-    final dayIdx = target.difference(_rangeStart).inDays.clamp(0, _totalDays - 1);
+    final dayIdx = target.difference(rangeStart).inDays.clamp(0, totalDays - 1);
     final viewport = _hScroll.position.viewportDimension;
-    final desired = (dayIdx * _dayWidth - viewport * 0.32).clamp(0.0, _hScroll.position.maxScrollExtent);
+    final desired = (dayIdx * dayWidth - viewport * 0.35).clamp(0.0, _hScroll.position.maxScrollExtent);
     if (animate) {
-      _hScroll.animateTo(desired, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+      _hScroll.animateTo(desired, duration: const Duration(milliseconds: 240), curve: Curves.easeOutCubic);
     } else {
       _hScroll.jumpTo(desired);
     }
   }
 
   void _scrollToFocus({bool animate = true}) {
-    if (_didInitialScroll && !animate) return;
-    _didInitialScroll = true;
-    _scrollToDate(_focusDate(), animate: animate);
+    if (!_hScroll.hasClients) return;
+    final bounds = _bounds;
+    final totalDays = bounds.end.difference(bounds.start).inDays + 1;
+    final dayWidth = _zoom == CropTimelineZoom.month ? 13.0 : 5.6;
+    _scrollToDate(_focusDate(), dayWidth: dayWidth, rangeStart: bounds.start, totalDays: totalDays, animate: animate);
   }
 
   @override
@@ -132,550 +323,519 @@ class _CropTimelineViewState extends State<CropTimelineView> {
     super.dispose();
   }
 
-  Widget _legendDot(Color color, String label, {bool dashed = false}) => Row(
+  Widget _legendDot(Color color, String label) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (dashed)
-            Container(
-              width: 14,
-              height: 3,
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: color, width: 2)),
-              ),
-            )
-          else
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 4),
-          Text(label, style: const TextStyle(fontSize: 11, color: kHangyeolMuted, fontWeight: FontWeight.w500)),
+          Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const SizedBox(width: 3),
+          Text(label, style: const TextStyle(fontSize: 10.5, color: kHangyeolMuted, fontWeight: FontWeight.w600)),
         ],
       );
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final labelWidth = screenWidth < 600 ? 136.0 : 196.0;
-    final trackWidth = math.max(_totalDays * _dayWidth, screenWidth - labelWidth);
-    const rowHeight = 58.0;
+    final bounds = _bounds;
+    final totalDays = math.max(1, bounds.end.difference(bounds.start).inDays + 1);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 상단 줌 + 범례 + 오늘로 이동 바
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              Wrap(
-                spacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
+    // 날짜가 있는 행(또는 하위 농가 중 날짜가 있는 묶음)을 상단에, 미정·메모 중심 행은 하단에 정돈
+    final datedIds = <String>{};
+    for (final row in widget.rows) {
+      final tl = CropVisualTimeline.build(row.item, parent: row.parent, now: _today);
+      if (tl.hasAnyCalendarDate) {
+        datedIds.add(row.item.id);
+        if (row.item.parentId.isNotEmpty) datedIds.add(row.item.parentId);
+      }
+    }
+    final datedRows = widget.rows.where((r) => datedIds.contains(r.item.id)).toList();
+    final undatedRows = widget.rows.where((r) => !datedIds.contains(r.item.id)).toList();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportWidth = constraints.maxWidth;
+        final double trackWidth;
+        final double dayWidth;
+        switch (_zoom) {
+          case CropTimelineZoom.season:
+            trackWidth = viewportWidth;
+            dayWidth = trackWidth / totalDays;
+            break;
+          case CropTimelineZoom.quarter:
+            dayWidth = 5.6;
+            trackWidth = math.max(viewportWidth, totalDays * dayWidth);
+            break;
+          case CropTimelineZoom.month:
+            dayWidth = 13.0;
+            trackWidth = math.max(viewportWidth, totalDays * dayWidth);
+            break;
+        }
+        final isScrollable = trackWidth > viewportWidth + 1;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 초슬림 줌 + 범례 바 (1줄)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+              child: Row(
                 children: [
                   for (final entry in const [
-                    (CropTimelineZoom.month, '월간'),
+                    (CropTimelineZoom.season, '시즌전체'),
                     (CropTimelineZoom.quarter, '분기'),
-                    (CropTimelineZoom.year, '연간'),
+                    (CropTimelineZoom.month, '월간'),
                   ])
-                    hangyeolChoicePill(
-                      key: Key('timeline-zoom-${entry.$1.name}'),
-                      label: entry.$2,
-                      selected: _zoom == entry.$1,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                      onSelected: (_) {
-                        setState(() => _zoom = entry.$1);
-                        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToDate(_focusDate(), animate: false));
-                      },
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: InkWell(
+                        key: Key('timeline-zoom-${entry.$1.name}'),
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          setState(() => _zoom = entry.$1);
+                          if (entry.$1 != CropTimelineZoom.season) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToFocus(animate: false));
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _zoom == entry.$1 ? kHangyeolPrimary : kHangyeolSurface,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            entry.$2,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _zoom == entry.$1 ? Colors.white : kHangyeolInk,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  OutlinedButton.icon(
-                    key: const Key('timeline-jump-today'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      minimumSize: const Size(0, 30),
+                  if (isScrollable)
+                    InkWell(
+                      key: const Key('timeline-jump-today'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _scrollToDate(
+                        _today.year == widget.seasonYear ? _today : _focusDate(),
+                        dayWidth: dayWidth,
+                        rangeStart: bounds.start,
+                        totalDays: totalDays,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: kHangyeolBorder),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Text('이동', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kHangyeolPrimary)),
+                      ),
                     ),
-                    onPressed: () => _scrollToDate(_today.year == widget.seasonYear ? _today : _focusDate()),
-                    icon: const Icon(Icons.my_location, size: 14),
-                    label: Text(_today.year == widget.seasonYear ? '오늘로' : '일정 위치', style: const TextStyle(fontSize: 12)),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 10,
-                runSpacing: 4,
-                children: [
-                  _legendDot(kStageShipColor, '출고'),
-                  _legendDot(kStageSowColor, '파종·육묘'),
-                  _legendDot(kStageTransplantColor, '정식·재배'),
-                  _legendDot(kStageHarvestColor, '수확'),
-                  _legendDot(kStageCheckColor, '확인'),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1, color: kHangyeolDivider),
-        // 고정 월 캘린더 헤더
-        SizedBox(
-          height: 36,
-          child: Row(
-            children: [
-              Container(
-                width: labelWidth,
-                height: 36,
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: const BoxDecoration(
-                  color: kHangyeolSurface,
-                  border: Border(
-                    right: BorderSide(color: kHangyeolBorder),
-                    bottom: BorderSide(color: kHangyeolDivider),
-                  ),
-                ),
-                child: Text(
-                  '품종 · 농가 (${widget.rows.length})',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: _headerScroll,
-                  scrollDirection: Axis.horizontal,
-                  physics: const ClampingScrollPhysics(),
-                  child: SizedBox(
-                    width: trackWidth,
-                    height: 36,
-                    child: CustomPaint(
-                      painter: _TimelineHeaderPainter(
-                        year: widget.seasonYear,
-                        rangeStart: _rangeStart,
-                        dayWidth: _dayWidth,
-                        today: _today,
-                        zoom: _zoom,
+                  const Spacer(),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _legendDot(kStageShipColor, '출고'),
+                          const SizedBox(width: 6),
+                          _legendDot(kStageSowColor, '파종'),
+                          const SizedBox(width: 6),
+                          _legendDot(kStageTransplantColor, '정식'),
+                          const SizedBox(width: 6),
+                          _legendDot(kStageHarvestColor, '수확'),
+                        ],
                       ),
                     ),
                   ),
+                ],
+              ),
+            ),
+            // 고정 월 캘린더 눈금자 (풀 폭!)
+            SizedBox(
+              height: 28,
+              child: SingleChildScrollView(
+                controller: _headerScroll,
+                scrollDirection: Axis.horizontal,
+                physics: isScrollable ? const ClampingScrollPhysics() : const NeverScrollableScrollPhysics(),
+                child: SizedBox(
+                  width: trackWidth,
+                  height: 28,
+                  child: CustomPaint(
+                    painter: _SeasonRulerPainter(
+                      rangeStart: bounds.start,
+                      rangeEnd: bounds.end,
+                      dayWidth: dayWidth,
+                      today: _today,
+                      showSubDays: _zoom == CropTimelineZoom.month,
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
-        // 본문 타임라인 행 (좌측 고정 + 우측 가로 스크롤 동기화)
-        Expanded(
-          child: widget.rows.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('조건에 맞는 작황현황이 없습니다.', style: TextStyle(color: kHangyeolMuted)),
-                  ),
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // 좌측 고정 라벨 컬럼 & 우측 가로스크롤을 하나의 세로 ListView로 묶기 위해
-                    // 수평 SingleChildScrollView가 우측 영역 전체를 감싸고 세로는 공용 ScrollController로 동기화하는 대신,
-                    // 더 단순하고 60fps 락스텝인 방식: 전체 세로 스크롤 안에 좌/우를 분리하는 대신
-                    // CustomScroll + SingleChildScrollView 조합으로 구현
-                    Expanded(
-                      child: _SyncedTimelineBody(
-                        rows: widget.rows,
-                        labelWidth: labelWidth,
-                        trackWidth: trackWidth,
-                        rowHeight: rowHeight,
-                        rangeStart: _rangeStart,
-                        dayWidth: _dayWidth,
-                        today: _today,
-                        hScroll: _hScroll,
-                        onToggleLot: widget.onToggleLot,
-                        onTapItem: widget.onTapItem,
-                      ),
+            ),
+            const Divider(height: 1, color: kHangyeolDivider),
+            // 본문 타임라인 카드 리스트
+            Expanded(
+              child: widget.rows.isEmpty
+                  ? const Center(child: Text('조건에 맞는 작황현황이 없습니다.', style: TextStyle(color: kHangyeolMuted)))
+                  : ListView(
+                      padding: const EdgeInsets.only(bottom: 72),
+                      children: [
+                        if (datedRows.isNotEmpty)
+                          SingleChildScrollView(
+                            controller: _hScroll,
+                            scrollDirection: Axis.horizontal,
+                            physics: isScrollable ? const ClampingScrollPhysics() : const NeverScrollableScrollPhysics(),
+                            child: SizedBox(
+                              width: trackWidth,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (final row in datedRows)
+                                    _StackedTimelineRow(
+                                      row: row,
+                                      rangeStart: bounds.start,
+                                      rangeEnd: bounds.end,
+                                      dayWidth: dayWidth,
+                                      trackWidth: trackWidth,
+                                      today: _today,
+                                      onToggleLot: widget.onToggleLot,
+                                      onTapItem: widget.onTapItem,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        // 날짜 미입력·예정·평가 메모 항목 섹션
+                        if (undatedRows.isNotEmpty) ...[
+                          InkWell(
+                            onTap: () => setState(() => _showUndated = !_showUndated),
+                            child: Container(
+                              margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: kHangyeolSurface,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(_showUndated ? Icons.expand_more : Icons.chevron_right, size: 18, color: kHangyeolPrimary),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      '일정 미입력 · 예정 / 평가 메모 (${undatedRows.length}건)',
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (_showUndated)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              child: Column(
+                                children: [
+                                  for (final row in undatedRows)
+                                    CropStatusRichCard(
+                                      key: Key('timeline-label-${row.item.id}'),
+                                      item: row.item,
+                                      parent: row.parent,
+                                      depth: row.depth,
+                                      childCount: row.childCount,
+                                      expanded: row.expanded,
+                                      now: _today,
+                                      onToggleExpand: row.item.isLot && row.childCount > 0
+                                          ? () => widget.onToggleLot(row.item.id)
+                                          : null,
+                                      onTap: () => widget.onTapItem(row.item),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ],
                     ),
-                  ],
-                ),
-        ),
-      ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
 
-class _SyncedTimelineBody extends StatefulWidget {
-  const _SyncedTimelineBody({
-    required this.rows,
-    required this.labelWidth,
-    required this.trackWidth,
-    required this.rowHeight,
+class _StackedTimelineRow extends StatelessWidget {
+  const _StackedTimelineRow({
+    required this.row,
     required this.rangeStart,
+    required this.rangeEnd,
     required this.dayWidth,
+    required this.trackWidth,
     required this.today,
-    required this.hScroll,
     required this.onToggleLot,
     required this.onTapItem,
   });
 
-  final List<CropDisplayRow> rows;
-  final double labelWidth;
-  final double trackWidth;
-  final double rowHeight;
+  final CropDisplayRow row;
   final DateTime rangeStart;
+  final DateTime rangeEnd;
   final double dayWidth;
+  final double trackWidth;
   final DateTime today;
-  final ScrollController hScroll;
   final ValueChanged<String> onToggleLot;
   final ValueChanged<CropStatusItem> onTapItem;
 
   @override
-  State<_SyncedTimelineBody> createState() => _SyncedTimelineBodyState();
-}
-
-class _SyncedTimelineBodyState extends State<_SyncedTimelineBody> {
-  final _leftV = ScrollController();
-  final _rightV = ScrollController();
-  bool _syncingV = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _leftV.addListener(() {
-      if (_syncingV || !_rightV.hasClients) return;
-      _syncingV = true;
-      _rightV.jumpTo(_leftV.offset.clamp(0.0, _rightV.position.maxScrollExtent));
-      _syncingV = false;
-    });
-    _rightV.addListener(() {
-      if (_syncingV || !_leftV.hasClients) return;
-      _syncingV = true;
-      _leftV.jumpTo(_rightV.offset.clamp(0.0, _leftV.position.maxScrollExtent));
-      _syncingV = false;
-    });
-  }
-
-  @override
-  void dispose() {
-    _leftV.dispose();
-    _rightV.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        // 좌측 고정 라벨 리스트
-        SizedBox(
-          width: widget.labelWidth,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              color: kHangyeolCanvas,
-              border: Border(right: BorderSide(color: kHangyeolBorder)),
-            ),
-            child: ListView.builder(
-              controller: _leftV,
-              padding: const EdgeInsets.only(bottom: 64),
-              itemCount: widget.rows.length,
-              itemExtent: widget.rowHeight,
-              itemBuilder: (context, index) {
-                final row = widget.rows[index];
-                final item = row.item;
-                final isLot = item.isLot;
-                return InkWell(
-                  key: Key('timeline-label-${item.id}'),
-                  onTap: () => widget.onTapItem(item),
-                  child: Container(
-                    padding: EdgeInsets.fromLTRB(row.depth > 0 ? 14 : 8, 5, 6, 5),
-                    decoration: BoxDecoration(
-                      color: isLot ? const Color(0xfff5f9f6) : kHangyeolCanvas,
-                      border: const Border(bottom: BorderSide(color: kHangyeolDivider, width: 0.7)),
-                    ),
-                    child: Row(
-                      children: [
-                        if (isLot && row.childCount > 0)
-                          InkWell(
-                            key: Key('timeline-toggle-${item.id}'),
-                            onTap: () => widget.onToggleLot(item.id),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                row.expanded ? Icons.expand_more : Icons.chevron_right,
-                                size: 17,
-                                color: kHangyeolPrimary,
-                              ),
-                            ),
-                          )
-                        else if (row.depth > 0)
-                          const Padding(
-                            padding: EdgeInsets.only(right: 4),
-                            child: Text('└', style: TextStyle(fontSize: 12, color: kHangyeolSubtle)),
-                          ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      isLot ? item.shortCropVariety : item.displayTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: isLot ? 12.5 : 12.5,
-                                        fontWeight: isLot ? FontWeight.w700 : FontWeight.w600,
-                                        color: kHangyeolInk,
-                                      ),
-                                    ),
-                                  ),
-                                  if (item.outcome != '진행중')
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      margin: const EdgeInsets.only(left: 3),
-                                      decoration: BoxDecoration(
-                                        color: outcomeChipFg(item.outcome),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                isLot
-                                    ? '${item.sourceName}${row.childCount > 0 ? ' · ${row.childCount}농가' : ''}'
-                                    : '${item.shortCropVariety}${item.quantityText.isNotEmpty ? ' · ${item.quantityText}' : ''}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11, color: kHangyeolMuted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+    final item = row.item;
+    final isLot = item.isLot;
+    final tl = CropVisualTimeline.build(item, parent: row.parent, now: today);
+    final summaryText = tl.points
+        .where((p) => !p.inherited)
+        .map((p) => '${p.stageLabel} ${p.span.displayLabel}')
+        .take(3)
+        .join(' → ');
+
+    return InkWell(
+      key: Key('timeline-label-${item.id}'),
+      onTap: () => onTapItem(item),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isLot ? const Color(0xfff4f8f5) : kHangyeolCanvas,
+          border: Border(
+            left: row.depth > 0 ? const BorderSide(color: kHangyeolTint, width: 4) : BorderSide.none,
+            bottom: const BorderSide(color: kHangyeolDivider, width: 0.8),
           ),
         ),
-        // 우측 가로 스크롤 타임라인 트랙
-        Expanded(
-          child: SingleChildScrollView(
-            controller: widget.hScroll,
-            scrollDirection: Axis.horizontal,
-            physics: const ClampingScrollPhysics(),
-            child: SizedBox(
-              width: widget.trackWidth,
-              child: ListView.builder(
-                controller: _rightV,
-                padding: const EdgeInsets.only(bottom: 64),
-                itemCount: widget.rows.length,
-                itemExtent: widget.rowHeight,
-                itemBuilder: (context, index) {
-                  final row = widget.rows[index];
-                  final timeline = CropVisualTimeline.build(row.item, parent: row.parent, now: widget.today);
-                  return InkWell(
-                    key: Key('timeline-track-${row.item.id}'),
-                    onTap: () => widget.onTapItem(row.item),
-                    child: CustomPaint(
-                      size: Size(widget.trackWidth, widget.rowHeight),
-                      painter: _TimelineRowPainter(
-                        item: row.item,
-                        timeline: timeline,
-                        rangeStart: widget.rangeStart,
-                        dayWidth: widget.dayWidth,
-                        today: widget.today,
-                        isLot: row.item.isLot,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 1단: 잘림 없는 풀-폭 제목 + 핵심 일정 요약
+            Padding(
+              padding: EdgeInsets.fromLTRB(row.depth > 0 ? 12 : 10, 6, 10, 1),
+              child: Row(
+                children: [
+                  if (isLot && row.childCount > 0)
+                    InkWell(
+                      key: Key('timeline-toggle-${item.id}'),
+                      onTap: () => onToggleLot(item.id),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(row.expanded ? Icons.expand_more : Icons.chevron_right, size: 17, color: kHangyeolPrimary),
+                      ),
+                    )
+                  else if (row.depth > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 4),
+                      child: Text('└', style: TextStyle(fontSize: 11.5, color: kHangyeolSubtle)),
+                    ),
+                  Expanded(
+                    child: Text(
+                      isLot
+                          ? '${item.shortCropVariety} · ${item.sourceName}${row.childCount > 0 ? ' (${row.childCount}농가)' : ''}'
+                          : '${item.displayTitle} · ${item.shortCropVariety}${item.quantityText.isNotEmpty ? ' · ${item.quantityText}' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isLot ? 12.5 : 12.5,
+                        fontWeight: isLot ? FontWeight.w700 : FontWeight.w600,
+                        color: kHangyeolInk,
                       ),
                     ),
-                  );
-                },
+                  ),
+                  if (summaryText.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      summaryText,
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kHangyeolMuted),
+                    ),
+                  ],
+                  if (item.outcome != '진행중') ...[
+                    const SizedBox(width: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(color: outcomeChipBg(item.outcome), borderRadius: BorderRadius.circular(6)),
+                      child: Text(
+                        item.outcome,
+                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: outcomeChipFg(item.outcome)),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
+            // 2단: 월 눈금자에 정확히 정렬된 생육 기간 라인/바
+            SizedBox(
+              height: 36,
+              width: trackWidth,
+              child: CustomPaint(
+                key: Key('timeline-track-${item.id}'),
+                painter: _StackedTimelineBarPainter(
+                  timeline: tl,
+                  rangeStart: rangeStart,
+                  rangeEnd: rangeEnd,
+                  dayWidth: dayWidth,
+                  today: today,
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
-class _TimelineHeaderPainter extends CustomPainter {
-  _TimelineHeaderPainter({
-    required this.year,
+class _SeasonRulerPainter extends CustomPainter {
+  _SeasonRulerPainter({
     required this.rangeStart,
+    required this.rangeEnd,
     required this.dayWidth,
     required this.today,
-    required this.zoom,
+    required this.showSubDays,
   });
 
-  final int year;
   final DateTime rangeStart;
+  final DateTime rangeEnd;
   final double dayWidth;
   final DateTime today;
-  final CropTimelineZoom zoom;
+  final bool showSubDays;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final bgOdd = Paint()..color = const Color(0xfff3f7f4);
     final bgEven = Paint()..color = kHangyeolCanvas;
-    final bgOdd = Paint()..color = const Color(0xfff6f9f7);
-    final borderPaint = Paint()
+    final linePaint = Paint()
       ..color = kHangyeolDivider
-      ..strokeWidth = 1;
+      ..strokeWidth = 0.9;
 
-    for (var m = 1; m <= 12; m++) {
-      final start = DateTime(year, m, 1);
-      final next = DateTime(year, m + 1, 1);
-      final x1 = start.difference(rangeStart).inDays * dayWidth;
-      final x2 = next.difference(rangeStart).inDays * dayWidth;
-      canvas.drawRect(Rect.fromLTRB(x1, 0, x2, size.height), m.isOdd ? bgOdd : bgEven);
-      canvas.drawLine(Offset(x1, 0), Offset(x1, size.height), borderPaint);
+    var cur = DateTime(rangeStart.year, rangeStart.month, 1);
+    while (!cur.isAfter(rangeEnd)) {
+      final next = DateTime(cur.year, cur.month + 1, 1);
+      final x1 = cur.difference(rangeStart).inDays * dayWidth;
+      final x2 = math.min(size.width, next.difference(rangeStart).inDays * dayWidth);
+      canvas.drawRect(Rect.fromLTRB(x1, 0, x2, size.height), cur.month.isOdd ? bgOdd : bgEven);
+      canvas.drawLine(Offset(x1, 0), Offset(x1, size.height), linePaint);
 
       final tp = TextPainter(
         text: TextSpan(
-          text: '$m월',
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kHangyeolInk),
+          text: '${cur.month}월',
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kHangyeolInk),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(x1 + 6, zoom == CropTimelineZoom.month ? 3 : (size.height - tp.height) / 2));
+      if (x2 - x1 >= tp.width + 4) {
+        tp.paint(canvas, Offset(x1 + 5, (size.height - tp.height) / 2));
+      }
 
-      // 월간 줌일 때 10일·20일 보조 눈금 표시
-      if (zoom == CropTimelineZoom.month) {
+      if (showSubDays) {
         for (final d in const [10, 20]) {
-          final dx = DateTime(year, m, d).difference(rangeStart).inDays * dayWidth;
-          final subTp = TextPainter(
-            text: TextSpan(text: '$d일', style: const TextStyle(fontSize: 10, color: kHangyeolSubtle)),
+          final dx = DateTime(cur.year, cur.month, d).difference(rangeStart).inDays * dayWidth;
+          final sub = TextPainter(
+            text: TextSpan(text: '$d', style: const TextStyle(fontSize: 9.5, color: kHangyeolSubtle)),
             textDirection: TextDirection.ltr,
           )..layout();
-          subTp.paint(canvas, Offset(dx + 2, 19));
+          sub.paint(canvas, Offset(dx + 2, size.height - sub.height - 2));
         }
       }
+      cur = next;
     }
 
-    // 하단 구분선
-    canvas.drawLine(Offset(0, size.height - 0.5), Offset(size.width, size.height - 0.5), borderPaint);
-
-    // 오늘 배지
-    if (today.year == year) {
+    if (!today.isBefore(rangeStart) && !today.isAfter(rangeEnd)) {
       final tx = (today.difference(rangeStart).inDays + 0.5) * dayWidth;
-      final todayPaint = Paint()
-        ..color = const Color(0xffdc2626)
-        ..strokeWidth = 1.6;
-      canvas.drawLine(Offset(tx, 0), Offset(tx, size.height), todayPaint);
-      final badgeRect = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(tx, 10), width: 32, height: 15), const Radius.circular(8));
-      canvas.drawRRect(badgeRect, Paint()..color = const Color(0xffdc2626));
+      canvas.drawLine(Offset(tx, 0), Offset(tx, size.height), Paint()..color = const Color(0xffdc2626)..strokeWidth = 1.6);
+      final cx = tx.clamp(18.0, size.width - 18.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(cx, 14), width: 30, height: 15), const Radius.circular(8)),
+        Paint()..color = const Color(0xffdc2626),
+      );
       final tp = TextPainter(
-        text: const TextSpan(text: '오늘', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Colors.white)),
+        text: const TextSpan(text: '오늘', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.white)),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(tx - tp.width / 2, 10 - tp.height / 2));
+      tp.paint(canvas, Offset(cx - tp.width / 2, 14 - tp.height / 2));
     }
   }
 
   @override
-  bool shouldRepaint(covariant _TimelineHeaderPainter old) =>
-      old.year != year || old.dayWidth != dayWidth || old.today != today || old.zoom != zoom;
+  bool shouldRepaint(covariant _SeasonRulerPainter old) =>
+      old.rangeStart != rangeStart || old.rangeEnd != rangeEnd || old.dayWidth != dayWidth || old.today != today;
 }
 
-class _TimelineRowPainter extends CustomPainter {
-  _TimelineRowPainter({
-    required this.item,
+class _StackedTimelineBarPainter extends CustomPainter {
+  _StackedTimelineBarPainter({
     required this.timeline,
     required this.rangeStart,
+    required this.rangeEnd,
     required this.dayWidth,
     required this.today,
-    required this.isLot,
   });
 
-  final CropStatusItem item;
   final CropVisualTimeline timeline;
   final DateTime rangeStart;
+  final DateTime rangeEnd;
   final double dayWidth;
   final DateTime today;
-  final bool isLot;
 
   double _x(DateTime d) => (d.difference(rangeStart).inDays + 0.5) * dayWidth;
 
-  void _drawDashedLine(Canvas canvas, Offset p1, Offset p2, Paint paint) {
-    final total = (p2.dx - p1.dx).abs();
-    const dash = 6.0;
-    const gap = 4.0;
-    var cur = 0.0;
-    while (cur < total) {
-      final next = math.min(cur + dash, total);
-      canvas.drawLine(Offset(p1.dx + cur, p1.dy), Offset(p1.dx + next, p1.dy), paint);
-      cur += dash + gap;
+  void _drawDashedBar(Canvas canvas, double x1, double x2, double y, Color color) {
+    final p = Paint()
+      ..color = color.withValues(alpha: 0.8)
+      ..strokeWidth = 6.0
+      ..strokeCap = StrokeCap.round;
+    var cur = x1;
+    while (cur < x2) {
+      final end = math.min(cur + 7, x2);
+      canvas.drawLine(Offset(cur, y), Offset(end, y), p);
+      cur += 11;
     }
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final year = rangeStart.year;
-    final oddBg = Paint()..color = isLot ? const Color(0xfff1f7f3) : const Color(0xfffafcfb);
-    final evenBg = Paint()..color = isLot ? const Color(0xfff6faf7) : kHangyeolCanvas;
     final gridPaint = Paint()
-      ..color = kHangyeolDivider
+      ..color = kHangyeolDivider.withValues(alpha: 0.7)
       ..strokeWidth = 0.7;
 
-    // 월별 배경 + 세로선
-    for (var m = 1; m <= 12; m++) {
-      final x1 = DateTime(year, m, 1).difference(rangeStart).inDays * dayWidth;
-      final x2 = DateTime(year, m + 1, 1).difference(rangeStart).inDays * dayWidth;
-      canvas.drawRect(Rect.fromLTRB(x1, 0, x2, size.height), m.isOdd ? oddBg : evenBg);
-      canvas.drawLine(Offset(x1, 0), Offset(x1, size.height), gridPaint);
+    // 월 세로 가이드선
+    var cur = DateTime(rangeStart.year, rangeStart.month, 1);
+    while (!cur.isAfter(rangeEnd)) {
+      final x = cur.difference(rangeStart).inDays * dayWidth;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+      cur = DateTime(cur.year, cur.month + 1, 1);
     }
 
-    // 하단 구분선
-    canvas.drawLine(Offset(0, size.height - 0.5), Offset(size.width, size.height - 0.5), gridPaint);
-
-    // 오늘 세로 기준선
-    if (today.year == year) {
+    // 오늘 세로선
+    if (!today.isBefore(rangeStart) && !today.isAfter(rangeEnd)) {
       final tx = _x(today);
-      canvas.drawLine(
-        Offset(tx, 0),
-        Offset(tx, size.height),
-        Paint()
-          ..color = const Color(0x55dc2626)
-          ..strokeWidth = 1.4,
-      );
+      canvas.drawLine(Offset(tx, 0), Offset(tx, size.height), Paint()..color = const Color(0x55dc2626)..strokeWidth = 1.4);
     }
 
-    final cy = size.height * 0.54;
+    final cy = 12.0;
 
-    // 1. 구간 연결 선/바 그리기 (파종→정식, 정식→수확 등)
+    // 1. 굵고 선명한 구간 연결 바
     for (final seg in timeline.segments) {
-      final x1 = _x(seg.start).clamp(0.0, size.width);
-      final x2 = _x(seg.end).clamp(0.0, size.width);
-      if (x2 <= x1) continue;
+      final x1 = _x(seg.start).clamp(6.0, size.width - 6.0);
+      final x2 = _x(seg.end).clamp(6.0, size.width - 6.0);
+      if (x2 <= x1 + 1) continue;
 
       if (seg.dashed) {
-        final p = Paint()
-          ..color = seg.color.withValues(alpha: 0.75)
-          ..strokeWidth = 5.0
-          ..strokeCap = StrokeCap.round;
-        _drawDashedLine(canvas, Offset(x1, cy), Offset(x2, cy), p);
+        _drawDashedBar(canvas, x1, x2, cy, seg.color);
       } else {
-        final barRect = RRect.fromRectAndRadius(
-          Rect.fromLTRB(x1, cy - 4.5, x2, cy + 4.5),
-          const Radius.circular(4.5),
-        );
-        final barPaint = Paint()
-          ..color = seg.openEnded ? seg.color.withValues(alpha: 0.35) : seg.color.withValues(alpha: 0.85);
-        canvas.drawRRect(barRect, barPaint);
+        final rrect = RRect.fromRectAndRadius(Rect.fromLTRB(x1, cy - 4.5, x2, cy + 4.5), const Radius.circular(4.5));
+        canvas.drawRRect(rrect, Paint()..color = seg.openEnded ? seg.color.withValues(alpha: 0.30) : seg.color.withValues(alpha: 0.88));
         if (seg.openEnded) {
-          // 진행중 선 테두리 + 화살촉
           canvas.drawLine(
             Offset(x1, cy),
             Offset(x2, cy),
             Paint()
               ..color = seg.color
-              ..strokeWidth = 2.4
+              ..strokeWidth = 2.5
               ..strokeCap = StrokeCap.round,
           );
           final arrow = Path()
-            ..moveTo(x2, cy)
+            ..moveTo(x2 + 1, cy)
             ..lineTo(x2 - 6, cy - 4)
             ..lineTo(x2 - 6, cy + 4)
             ..close();
@@ -684,44 +844,36 @@ class _TimelineRowPainter extends CustomPainter {
       }
     }
 
-    // 2. 대략/기간 일정(예: 9월초, 9/5~10) 폭 바 + 마일스톤 점 + 라벨
-    double lastLabelEnd = -999;
+    // 2. 마일스톤 점 + 아래쪽에 깔끔한 날짜 라벨 (겹침 방지)
+    double lastLabelRight = -999;
     for (final pt in timeline.points) {
       final s = pt.span.startDate;
       final e = pt.span.endDate ?? s;
       if (s == null || e == null) continue;
-      final sx = _x(s).clamp(4.0, size.width - 4.0);
-      final ex = _x(e).clamp(4.0, size.width - 4.0);
+      final sx = _x(s).clamp(7.0, size.width - 7.0);
+      final ex = _x(e).clamp(7.0, size.width - 7.0);
 
-      // 기간형 마일스톤은 반투명 필 바 표시
-      if (ex - sx >= 5) {
-        final spanRect = RRect.fromRectAndRadius(
-          Rect.fromLTRB(sx, cy - 7, ex, cy + 7),
-          const Radius.circular(7),
-        );
-        canvas.drawRRect(
-          spanRect,
-          Paint()..color = pt.color.withValues(alpha: pt.span.planned ? 0.22 : 0.34),
-        );
+      if (ex - sx >= 6) {
+        final spanRect = RRect.fromRectAndRadius(Rect.fromLTRB(sx, cy - 6, ex, cy + 6), const Radius.circular(6));
+        canvas.drawRRect(spanRect, Paint()..color = pt.color.withValues(alpha: pt.span.planned ? 0.22 : 0.35));
         canvas.drawRRect(
           spanRect,
           Paint()
-            ..color = pt.color.withValues(alpha: 0.85)
+            ..color = pt.color
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.2,
         );
       }
 
-      // 마일스톤 점
       final cx = (sx + ex) / 2;
-      final radius = pt.inherited ? 4.2 : 5.6;
-      canvas.drawCircle(Offset(cx, cy), radius + 1.5, Paint()..color = Colors.white);
+      final radius = pt.inherited ? 4.2 : 5.5;
+      canvas.drawCircle(Offset(cx, cy), radius + 1.6, Paint()..color = Colors.white);
       if (pt.span.planned || pt.inherited) {
         canvas.drawCircle(
           Offset(cx, cy),
           radius,
           Paint()
-            ..color = pt.color.withValues(alpha: pt.inherited ? 0.55 : 0.9)
+            ..color = pt.color.withValues(alpha: pt.inherited ? 0.6 : 0.95)
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.0,
         );
@@ -729,56 +881,36 @@ class _TimelineRowPainter extends CustomPainter {
         canvas.drawCircle(Offset(cx, cy), radius, Paint()..color = pt.color);
       }
 
-      // 점 위 짧은 라벨 (겹침 방지)
-      final text = '${pt.span.displayLabel} ${pt.stageLabel}';
+      // 아래쪽 날짜 라벨
+      final label = pt.span.displayLabel;
       final tp = TextPainter(
         text: TextSpan(
-          text: text,
+          text: label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 9.5,
             fontWeight: pt.inherited ? FontWeight.w500 : FontWeight.w700,
             color: pt.inherited ? kHangyeolSubtle : pt.color,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final labelLeft = math.max(4.0, math.min(cx - tp.width / 2, size.width - tp.width - 4));
-      if (labelLeft > lastLabelEnd + 4) {
-        tp.paint(canvas, Offset(labelLeft, 5));
-        lastLabelEnd = labelLeft + tp.width;
+      final left = (cx - tp.width / 2).clamp(4.0, size.width - tp.width - 4.0);
+      if (left > lastLabelRight + 4) {
+        tp.paint(canvas, Offset(left, 21));
+        lastLabelRight = left + tp.width;
       }
-    }
-
-    // 3. 캘린더 날짜가 아예 없는 건 (예: '가지 넘버원', '내년 예정') 안내 배지
-    if (!timeline.hasAnyCalendarDate) {
-      final tbdText = timeline.points.isNotEmpty
-          ? timeline.points.map((p) => '${p.stageLabel}: ${p.span.displayLabel}').join(' · ')
-          : (item.outcome != '진행중' ? '[${item.outcome}] ${item.memo.split('\n').first}' : '일정 미입력 · 탭하여 날짜 추가');
-      final anchorX = today.year == year ? math.max(12.0, _x(today) - 60) : 24.0;
-      final tp = TextPainter(
-        text: TextSpan(
-          text: tbdText,
-          style: const TextStyle(fontSize: 11, color: kHangyeolMuted, fontWeight: FontWeight.w500),
-        ),
-        maxLines: 1,
-        ellipsis: '…',
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: 260);
-      final pill = RRect.fromRectAndRadius(
-        Rect.fromLTWH(anchorX, cy - 11, tp.width + 16, 22),
-        const Radius.circular(11),
-      );
-      canvas.drawRRect(pill, Paint()..color = outcomeChipBg(item.outcome));
-      tp.paint(canvas, Offset(anchorX + 8, cy - tp.height / 2));
     }
   }
 
   @override
-  bool shouldRepaint(covariant _TimelineRowPainter old) =>
-      old.item != item || old.dayWidth != dayWidth || old.today != today;
+  bool shouldRepaint(covariant _StackedTimelineBarPainter old) =>
+      old.timeline != timeline || old.rangeStart != rangeStart || old.dayWidth != dayWidth || old.today != today;
 }
 
-/// 캘린더 앱처럼 월간 달력 격자 위에 파종·정식·수확 일정 바를 보여주고 날짜별 상세를 바로 여는 뷰.
+/// 중복 없는 깔끔한 모바일 캘린더 + 하단에 항상 보이는 리스트형 상세 카드 패널.
+/// - 월 전체/초·중·하순 일정은 달력 위 '기간·예정 일정' 바에 1회만 표시 (매일 중복 제거!)
+/// - 일간 셀에는 확정·단기 일정만 단계별 컬러 뱃지(예: '정식 2', '출고 1')로 잘림 없이 표시
+/// - 날짜 선택 시 바로 아래에 리스트 모드와 동일한 풀 정보 카드가 펼쳐지며, 누르면 상세 시트 오픈
 class CropCalendarView extends StatefulWidget {
   const CropCalendarView({
     super.key,
@@ -813,29 +945,50 @@ class _CropCalendarViewState extends State<CropCalendarView> {
 
   void _initMonth() {
     final t = _today;
-    if (t.year == widget.seasonYear) {
+    if (t.year == widget.seasonYear && cropExactEventCountForMonth(widget.items, t.year, t.month) > 0) {
       _month = DateTime(t.year, t.month, 1);
-      _selected = t;
+      _selected = _pickBestDayInMonth(t.year, t.month, preferred: t);
       return;
     }
-    // 해당 연도에 일정이 있는 첫 월(또는 8월)로 이동
-    final dated = <DateTime>[];
+    // 확정 일정이 가장 많은 월(또는 중앙 월)을 기본 선택해서 빈 달력이 뜨지 않도록 함
+    final countsByMonth = <int, int>{};
+    final exactDates = <DateTime>[];
     for (final i in widget.items) {
       for (final d in [i.transplantDate, i.sowDate, i.harvestDate, i.shipDate, i.nextCheckDate]) {
         if (d?.startDate != null && d!.startDate!.year == widget.seasonYear) {
-          dated.add(d.startDate!);
+          countsByMonth[d.startDate!.month] = (countsByMonth[d.startDate!.month] ?? 0) + 1;
+          if (!isCalendarWideSpan(d)) exactDates.add(d.startDate!);
         }
       }
     }
-    if (dated.isNotEmpty) {
-      dated.sort();
-      final pick = dated[dated.length ~/ 2];
-      _month = DateTime(pick.year, pick.month, 1);
-      _selected = pick;
+    if (countsByMonth.isNotEmpty) {
+      final bestMonth = countsByMonth.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+      _month = DateTime(widget.seasonYear, bestMonth, 1);
+      _selected = _pickBestDayInMonth(widget.seasonYear, bestMonth);
+    } else if (t.year == widget.seasonYear) {
+      _month = DateTime(t.year, t.month, 1);
+      _selected = t;
     } else {
       _month = DateTime(widget.seasonYear, 8, 1);
       _selected = DateTime(widget.seasonYear, 8, 1);
     }
+  }
+
+  DateTime _pickBestDayInMonth(int year, int month, {DateTime? preferred}) {
+    if (preferred != null &&
+        preferred.year == year &&
+        preferred.month == month &&
+        cropEventsForDay(widget.items, preferred, byId: widget.byId).isNotEmpty) {
+      return preferred;
+    }
+    final days = DateTime(year, month + 1, 0).day;
+    for (var d = 1; d <= days; d++) {
+      final candidate = DateTime(year, month, d);
+      if (cropEventsForDay(widget.items, candidate, byId: widget.byId).isNotEmpty) {
+        return candidate;
+      }
+    }
+    return preferred != null && preferred.year == year && preferred.month == month ? preferred : DateTime(year, month, 1);
   }
 
   @override
@@ -847,10 +1000,29 @@ class _CropCalendarViewState extends State<CropCalendarView> {
   }
 
   void _shiftMonth(int delta) {
+    final next = DateTime(_month.year, _month.month + delta, 1);
     setState(() {
-      _month = DateTime(_month.year, _month.month + delta, 1);
-      _selected = _month;
+      _month = next;
+      _selected = _pickBestDayInMonth(next.year, next.month);
     });
+  }
+
+  /// 일간 셀 안에 겹치지 않게 표시할 단계별 집계 칩 (예: 정식 2, 출고 1)
+  List<({String label, int count, Color color})> _summarizeDayStages(List<CropCalendarEvent> events) {
+    final order = ['정식', '파종', '수확', '출고', '확인'];
+    final counts = <String, int>{};
+    final colors = <String, Color>{};
+    for (final ev in events) {
+      counts[ev.stageLabel] = (counts[ev.stageLabel] ?? 0) + 1;
+      colors[ev.stageLabel] = ev.color;
+    }
+    final out = <({String label, int count, Color color})>[];
+    for (final k in order) {
+      if (counts.containsKey(k)) {
+        out.add((label: k, count: counts[k]!, color: colors[k]!));
+      }
+    }
+    return out;
   }
 
   @override
@@ -859,62 +1031,115 @@ class _CropCalendarViewState extends State<CropCalendarView> {
     final leadingEmpty = firstOfMonth.weekday % 7; // Sunday = 0
     final gridStart = firstOfMonth.subtract(Duration(days: leadingEmpty));
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
-    final totalCells = ((leadingEmpty + daysInMonth) / 7).ceil() * 7;
+    final weeks = ((leadingEmpty + daysInMonth) / 7).ceil();
+
+    final widePeriodEvents = cropWidePeriodEventsForMonth(widget.items, _month.year, _month.month);
+    final exactMonthCount = cropExactEventCountForMonth(widget.items, _month.year, _month.month);
     final selectedEvents = cropEventsForDay(widget.items, _selected, byId: widget.byId);
 
     return Column(
       children: [
-        // 월 이동 헤더
+        // 1. 컴팩트 월 이동 + 월간 건수 요약
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+          padding: const EdgeInsets.fromLTRB(8, 2, 10, 2),
           child: Row(
             children: [
               IconButton(
                 key: const Key('calendar-prev-month'),
                 visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 onPressed: () => _shiftMonth(-1),
                 icon: const Icon(Icons.chevron_left),
               ),
               Text(
                 '${_month.year}년 ${_month.month}월',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
               ),
               IconButton(
                 key: const Key('calendar-next-month'),
                 visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 onPressed: () => _shiftMonth(1),
                 icon: const Icon(Icons.chevron_right),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '일정 $exactMonthCount건${widePeriodEvents.isNotEmpty ? ' · 기간 ${widePeriodEvents.length}' : ''}',
+                style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted, fontWeight: FontWeight.w500),
               ),
               const Spacer(),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                  minimumSize: const Size(0, 28),
                 ),
                 onPressed: () => setState(() {
                   _month = DateTime(_today.year, _today.month, 1);
                   _selected = _today;
                 }),
-                child: const Text('오늘', style: TextStyle(fontSize: 12)),
+                child: const Text('오늘', style: TextStyle(fontSize: 11.5)),
               ),
             ],
           ),
         ),
-        // 요일 헤더
+
+        // 2. 월간 기간·예정 일정 1회 표시 스트립 (일간 중복 완전 제거!)
+        if (widePeriodEvents.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 5),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    '${_month.month}월 기간·예정:',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kHangyeolMuted),
+                  ),
+                  const SizedBox(width: 6),
+                  for (final ev in widePeriodEvents)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InkWell(
+                        key: Key('calendar-wide-${ev.item.id}-${ev.stageLabel}'),
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => widget.onTapItem(ev.item),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: ev.color.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: ev.color.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(
+                            '${ev.stageLabel}(${ev.dateLabel}) · ${ev.item.crop} ${ev.item.farmName.isNotEmpty ? ev.item.farmName : ev.item.sourceName}',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ev.color),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+        // 3. 요일 헤더
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Row(
             children: [
               for (final (idx, label) in const ['일', '월', '화', '수', '목', '금', '토'].indexed)
                 Expanded(
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 2),
                       child: Text(
                         label,
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w600,
                           color: idx == 0
                               ? const Color(0xffdc2626)
@@ -930,184 +1155,189 @@ class _CropCalendarViewState extends State<CropCalendarView> {
           ),
         ),
         const Divider(height: 1, color: kHangyeolDivider),
-        // 달력 격자 + 선택 날짜 일정 목록
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 64),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 7,
-                    childAspectRatio: 0.78,
-                  ),
-                  itemCount: totalCells,
-                  itemBuilder: (context, index) {
-                    final day = gridStart.add(Duration(days: index));
-                    final inMonth = day.month == _month.month;
-                    final isToday = day == _today;
-                    final isSelected = day == _selected;
-                    final events = cropEventsForDay(widget.items, day, byId: widget.byId);
 
-                    return InkWell(
-                      key: Key('calendar-day-${formatIsoDate(day)}'),
-                      onTap: () => setState(() => _selected = day),
-                      child: Container(
-                        margin: const EdgeInsets.all(1),
-                        padding: const EdgeInsets.fromLTRB(2, 3, 2, 2),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? kHangyeolTint
-                              : inMonth
-                                  ? kHangyeolCanvas
-                                  : const Color(0xfff7f9f8),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isSelected
-                                ? kHangyeolPrimary
-                                : isToday
-                                    ? const Color(0xffdc2626)
-                                    : kHangyeolDivider,
-                            width: isSelected || isToday ? 1.3 : 0.6,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Align(
-                              alignment: Alignment.topCenter,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                decoration: isToday
-                                    ? BoxDecoration(color: const Color(0xffdc2626), borderRadius: BorderRadius.circular(10))
-                                    : null,
-                                child: Text(
-                                  '${day.day}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: isToday || isSelected ? FontWeight.w700 : FontWeight.w500,
-                                    color: isToday
-                                        ? Colors.white
-                                        : !inMonth
-                                            ? kHangyeolSubtle.withValues(alpha: 0.5)
-                                            : day.weekday == DateTime.sunday
-                                                ? const Color(0xffdc2626)
-                                                : day.weekday == DateTime.saturday
-                                                    ? const Color(0xff2563eb)
-                                                    : kHangyeolInk,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            for (final ev in events.take(2))
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 1.5),
-                                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: ev.planned ? ev.color.withValues(alpha: 0.16) : ev.color.withValues(alpha: 0.88),
-                                  borderRadius: BorderRadius.horizontal(
-                                    left: Radius.circular(!ev.isMultiDay || ev.isRangeStart ? 4 : 0),
-                                    right: Radius.circular(!ev.isMultiDay || ev.isRangeEnd ? 4 : 0),
-                                  ),
-                                ),
-                                child: Text(
-                                  '${ev.stageLabel} ${ev.item.farmName.isNotEmpty ? ev.item.farmName : ev.item.crop}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.clip,
-                                  style: TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: ev.planned ? ev.color : Colors.white,
-                                  ),
-                                ),
-                              ),
-                            if (events.length > 2)
-                              Text(
-                                '+${events.length - 2}',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: kHangyeolMuted),
-                              ),
-                          ],
-                        ),
+        // 4. 컴팩트 달력 격자 (화면 상단 ~45%만 차지, 잘림 0%)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
+          child: Column(
+            children: [
+              for (var w = 0; w < weeks; w++)
+                Row(
+                  children: [
+                    for (var dow = 0; dow < 7; dow++)
+                      Expanded(
+                        child: _buildDayCell(gridStart.add(Duration(days: w * 7 + dow))),
                       ),
-                    );
-                  },
+                  ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Divider(height: 1, color: kHangyeolDivider),
-              // 선택한 날짜 일정 목록
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                child: Text(
-                  '${_selected.month}월 ${_selected.day}일 일정 (${selectedEvents.length}건)',
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                ),
-              ),
-              if (selectedEvents.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(14, 6, 14, 16),
-                  child: Text('선택한 날짜에 등록된 일정이 없습니다.', style: TextStyle(fontSize: 12.5, color: kHangyeolMuted)),
-                )
-              else
-                for (final ev in selectedEvents)
-                  InkWell(
-                    onTap: () => widget.onTapItem(ev.item),
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: kHangyeolSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border(left: BorderSide(color: ev.color, width: 4)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: ev.color.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              ev.stageLabel,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ev.color),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${ev.item.displayTitle} · ${ev.item.shortCropVariety}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${ev.dateLabel}${ev.item.quantityText.isNotEmpty ? ' · ${ev.item.quantityText}' : ''}${ev.item.memo.isNotEmpty ? ' · ${ev.item.memo.split('\n').first}' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right, size: 18, color: kHangyeolSubtle),
-                        ],
-                      ),
-                    ),
-                  ),
             ],
           ),
         ),
+
+        const Divider(height: 1, color: kHangyeolDivider),
+
+        // 5. 하단 고정: 선택한 날짜의 리스트 모드형 상세 카드 영역 (항상 화면에 바로 보임!)
+        Container(
+          color: const Color(0xfff7faf8),
+          padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
+          child: Row(
+            children: [
+              Text(
+                '${_selected.month}월 ${_selected.day}일 (${const ['월', '화', '수', '목', '금', '토', '일'][_selected.weekday - 1]})',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selectedEvents.isNotEmpty ? kHangyeolPrimary : kHangyeolChipUnselected,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${selectedEvents.length}건',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: selectedEvents.isNotEmpty ? Colors.white : kHangyeolMuted,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              const Text('카드를 누르면 상세·편집', style: TextStyle(fontSize: 11, color: kHangyeolSubtle)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: selectedEvents.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 72),
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        '선택한 날짜에 확정 일정이 없습니다. 색상이 표시된 날짜를 눌러보세요.',
+                        style: TextStyle(fontSize: 12.5, color: kHangyeolMuted),
+                      ),
+                    ),
+                    if (widePeriodEvents.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 4),
+                        child: Text(
+                          '${_month.month}월 기간·예정 일정 (${widePeriodEvents.length}건)',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                        ),
+                      ),
+                      for (final ev in widePeriodEvents)
+                        CropStatusRichCard(
+                          item: ev.item,
+                          parent: ev.item.parentId.isNotEmpty ? widget.byId[ev.item.parentId] : null,
+                          highlightBadge: '${ev.stageLabel} ${ev.dateLabel}',
+                          highlightColor: ev.color,
+                          now: _today,
+                          onTap: () => widget.onTapItem(ev.item),
+                        ),
+                    ],
+                  ],
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 72),
+                  itemCount: selectedEvents.length,
+                  itemBuilder: (context, index) {
+                    final ev = selectedEvents[index];
+                    return CropStatusRichCard(
+                      key: Key('calendar-agenda-${ev.item.id}-${ev.stageLabel}'),
+                      item: ev.item,
+                      parent: ev.item.parentId.isNotEmpty ? widget.byId[ev.item.parentId] : null,
+                      highlightBadge: '${ev.stageLabel} ${ev.dateLabel}',
+                      highlightColor: ev.color,
+                      now: _today,
+                      onTap: () => widget.onTapItem(ev.item),
+                    );
+                  },
+                ),
+        ),
       ],
+    );
+  }
+
+  Widget _buildDayCell(DateTime day) {
+    final inMonth = day.month == _month.month;
+    final isToday = day == _today;
+    final isSelected = day == _selected;
+    final events = cropEventsForDay(widget.items, day, byId: widget.byId);
+    final summary = _summarizeDayStages(events);
+
+    return InkWell(
+      key: Key('calendar-day-${formatIsoDate(day)}'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() => _selected = day),
+      child: Container(
+        height: 46,
+        margin: const EdgeInsets.all(1),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? kHangyeolTint
+              : inMonth
+                  ? kHangyeolCanvas
+                  : const Color(0xfff7f9f8),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected
+                ? kHangyeolPrimary
+                : isToday
+                    ? const Color(0xffdc2626)
+                    : kHangyeolDivider.withValues(alpha: 0.7),
+            width: isSelected || isToday ? 1.4 : 0.6,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+              decoration: isToday ? BoxDecoration(color: const Color(0xffdc2626), borderRadius: BorderRadius.circular(8)) : null,
+              child: Text(
+                '${day.day}',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isToday || isSelected || events.isNotEmpty ? FontWeight.w700 : FontWeight.w500,
+                  color: isToday
+                      ? Colors.white
+                      : !inMonth
+                          ? kHangyeolSubtle.withValues(alpha: 0.45)
+                          : day.weekday == DateTime.sunday
+                              ? const Color(0xffdc2626)
+                              : day.weekday == DateTime.saturday
+                                  ? const Color(0xff2563eb)
+                                  : kHangyeolInk,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            if (summary.isNotEmpty)
+              Column(
+                children: [
+                  for (final s in summary.take(2))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 1),
+                      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
+                      decoration: BoxDecoration(
+                        color: s.color.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        s.count > 1 ? '${s.label}${s.count}' : s.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: s.color, height: 1.1),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

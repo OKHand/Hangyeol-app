@@ -138,19 +138,40 @@ List<Map<String, dynamic>> _sampleItems() => [
     ];
 
 void main() {
-  test('CropVisualTimeline connects stages with spans and inherits parent dates', () {
+  test('CropVisualTimeline connects stages, fits active months, and deduplicates wide calendar spans', () {
     final lot = CropStatusItem.fromJson(_sampleItems()[0]);
     final plot = CropStatusItem.fromJson(_sampleItems()[1]);
+    final onion = CropStatusItem.fromJson(_sampleItems()[2]);
+    final augustWide = CropStatusItem(
+      id: 'wide-1',
+      seasonYear: 2026,
+      crop: '쪽파',
+      variety: '평화1호',
+      sourceName: '삼성플라스틱',
+      shipDate: CropDateSpan.monthPart(2026, 8, 'month', planned: false, label: '8월'),
+    );
+
     final tl = CropVisualTimeline.build(plot, parent: lot, now: DateTime(2026, 8, 10));
     expect(tl.points.map((p) => p.key), ['ship', 'transplant']);
-    expect(tl.segments.length, 2); // ship->transplant + open-ended transplant->live
+    expect(tl.segments.length, 2);
     expect(tl.segments.last.openEnded, isTrue);
 
-    final onion = CropStatusItem.fromJson(_sampleItems()[2]);
-    final events = cropEventsForDay([lot, plot, onion], DateTime(2026, 9, 7));
-    expect(events.length, 1);
-    expect(events.single.stageLabel, '파종');
-    expect(events.single.isMultiDay, isTrue);
+    // 5~9월 데이터만 있을 때 1월이 아닌 5월부터 자동 범위 계산
+    final bounds = cropTimelineActiveBounds([lot, plot, onion], 2026, byId: {lot.id: lot}, now: DateTime(2026, 8, 10));
+    expect(bounds.start, DateTime(2026, 5, 1));
+    expect(bounds.end.month, greaterThanOrEqualTo(9));
+
+    // 단기 구간(9/5~10, 6일 미만)은 일간 달력에 표시되고, '8월' 전체 기간은 일간 셀에서 제외되어 월간 배너에 1회만 표시
+    final shortEvents = cropEventsForDay([lot, plot, onion, augustWide], DateTime(2026, 9, 7));
+    expect(shortEvents.length, 1);
+    expect(shortEvents.single.stageLabel, '파종');
+
+    final augDayEvents = cropEventsForDay([lot, plot, onion, augustWide], DateTime(2026, 8, 15));
+    expect(augDayEvents, isEmpty);
+
+    final augWideEvents = cropWidePeriodEventsForMonth([lot, plot, onion, augustWide], 2026, 8);
+    expect(augWideEvents.length, 1);
+    expect(augWideEvents.single.item.id, 'wide-1');
   });
 
   testWidgets('CropHubPage switches between 작황현황/작황 사진 and 타임라인/캘린더/리스트 views on mobile', (tester) async {
@@ -172,22 +193,31 @@ void main() {
           owner: true,
           canManage: true,
           onAuthError: (_) async {},
-          now: DateTime(2026, 8, 1),
+          now: DateTime(2026, 7, 21),
         ),
       ),
     ));
     await tester.pumpAndSettle();
 
-    // 기본은 작황현황 타임라인 뷰 + 관리자 샘플 삭제 배너 노출
+    // 기본은 작황현황 시즌전체 타임라인 뷰 + 접이식 필터 토글 + 관리자 샘플 삭제 배너 노출
     expect(find.byKey(const Key('crop-hub-tab-status')), findsOneWidget);
     expect(find.byKey(const Key('crop-hub-tab-photos')), findsOneWidget);
+    expect(find.byKey(const Key('crop-toggle-filters')), findsOneWidget);
+    expect(find.byKey(const Key('timeline-zoom-season')), findsOneWidget);
     expect(find.byKey(const Key('timeline-label-plot-1')), findsOneWidget);
     expect(find.byKey(const Key('crop-clear-seed-batch')), findsOneWidget);
 
-    // 캘린더 뷰 전환
+    // 캘린더 뷰 전환 -> 하단 리스트형 카드(calendar-agenda-plot-1-정식)가 바로 보이고 탭하면 상세 시트 열림
     await tester.tap(find.byKey(const Key('crop-view-calendar')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('calendar-prev-month')), findsOneWidget);
+    expect(find.byKey(const Key('calendar-agenda-plot-1-정식')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('calendar-agenda-plot-1-정식')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('detail-outcome-재배희망')), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('detail-outcome-재배희망')))).pop();
+    await tester.pumpAndSettle();
 
     // 리스트 뷰 전환 후 상세 열기 & 평가 태그 1탭 저장
     await tester.tap(find.byKey(const Key('crop-view-list')));

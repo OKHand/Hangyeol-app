@@ -339,6 +339,7 @@ class CropStatusDetailSheet extends StatefulWidget {
     required this.onOpenPhoto,
     required this.onUploadPhotoForItem,
     required this.onOpenAllPhotosForItem,
+    this.onSelectItem,
   });
 
   final CropStatusItem item;
@@ -357,6 +358,7 @@ class CropStatusDetailSheet extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic> photo) onOpenPhoto;
   final Future<bool> Function(CropStatusItem item) onUploadPhotoForItem;
   final ValueChanged<CropStatusItem> onOpenAllPhotosForItem;
+  final ValueChanged<CropStatusItem>? onSelectItem;
 
   @override
   State<CropStatusDetailSheet> createState() => _CropStatusDetailSheetState();
@@ -634,14 +636,15 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).viewPadding.bottom + 36;
     return DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.78,
+      initialChildSize: 0.80,
       minChildSize: 0.45,
       maxChildSize: 0.95,
       builder: (context, controller) => ListView(
         controller: controller,
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
         children: [
           Center(
             child: Container(
@@ -684,6 +687,26 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
                         child: Text('대비종: ${_item.controlVariety}', style: const TextStyle(fontSize: 12, color: kHangyeolPrimary, fontWeight: FontWeight.w600)),
+                      ),
+                    if (widget.parent != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: InkWell(
+                          onTap: widget.onSelectItem == null ? null : () => widget.onSelectItem!(widget.parent!),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.subdirectory_arrow_right, size: 14, color: kHangyeolPrimary),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  '상위 묶음: ${widget.parent!.displayTitle}',
+                                  style: const TextStyle(fontSize: 12, color: kHangyeolPrimary, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                   ],
                 ),
@@ -831,7 +854,7 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
             ),
           ),
 
-          // 4. 상위 묶음일 때 하위 농가 배분 목록 & 추가 버튼
+          // 4. 상위 묶음일 때 하위 농가 배분 목록 (누르면 농가 상세 바로 이동) & 추가 버튼
           if (_item.isLot) ...[
             const SizedBox(height: 16),
             Row(
@@ -859,28 +882,53 @@ class _CropStatusDetailSheetState extends State<CropStatusDetailSheet> {
               const Text('아직 배분된 농가가 없습니다.', style: TextStyle(fontSize: 12.5, color: kHangyeolMuted))
             else
               for (final child in widget.children)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: kHangyeolCanvas,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: kHangyeolDivider),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${child.displayTitle}${child.variety != _item.variety && child.variety.isNotEmpty ? ' · ${child.variety}' : ''}${child.quantityText.isNotEmpty ? ' (${child.quantityText})' : ''}',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: kHangyeolInk),
+                InkWell(
+                  key: Key('detail-child-${child.id}'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: widget.onSelectItem == null ? null : () => widget.onSelectItem!(child),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: kHangyeolCanvas,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: kHangyeolDivider),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${child.displayTitle}${child.variety != _item.variety && child.variety.isNotEmpty ? ' · ${child.variety}' : ''}${child.quantityText.isNotEmpty ? ' (${child.quantityText})' : ''}',
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
+                              ),
+                            ),
+                            if (child.transplantDate != null)
+                              Text(
+                                '정식 ${child.transplantDate!.displayLabel}',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kStageTransplantColor),
+                              ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right, size: 16, color: kHangyeolSubtle),
+                          ],
                         ),
-                      ),
-                      if (child.transplantDate != null)
-                        Text(
-                          '정식 ${child.transplantDate!.displayLabel}',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kStageTransplantColor),
-                        ),
-                    ],
+                        if (child.memo.isNotEmpty || child.outcome != '진행중')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              [
+                                if (child.outcome != '진행중') '[${child.outcome}]',
+                                if (child.memo.isNotEmpty) child.memo.split('\n').first,
+                              ].join(' '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
           ],

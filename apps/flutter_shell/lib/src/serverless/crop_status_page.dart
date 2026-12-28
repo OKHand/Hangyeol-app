@@ -59,6 +59,9 @@ class _CropStatusPageState extends State<CropStatusPage> {
   int _seedBatchCount = 0;
   final _collapsedLots = <String>{};
   int _loadVersion = 0;
+  bool _filtersExpanded = false;
+
+  bool get _hasActiveFilter => _query.trim().isNotEmpty || _selectedCrop.isNotEmpty || _bucket != CropTodoBucket.all;
 
   DateTime get _today => cropDateOnly(widget.now ?? DateTime.now());
 
@@ -307,6 +310,10 @@ class _CropStatusPageState extends State<CropStatusPage> {
         onOpenPhoto: widget.onOpenPhoto,
         onUploadPhotoForItem: widget.onUploadPhotoForItem,
         onOpenAllPhotosForItem: widget.onOpenAllPhotosForItem,
+        onSelectItem: (target) {
+          Navigator.of(context).pop();
+          _openDetail(target);
+        },
       ),
     );
   }
@@ -363,130 +370,48 @@ class _CropStatusPageState extends State<CropStatusPage> {
     return RefreshIndicator(
       onRefresh: () => _refresh(force: true),
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 72),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 72),
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final row = rows[index];
           final item = row.item;
-          final parent = row.parent;
-          final tl = CropVisualTimeline.build(item, parent: parent, now: _today);
-          return Container(
+          return CropStatusRichCard(
             key: Key('list-item-${item.id}'),
-            margin: EdgeInsets.fromLTRB(row.depth > 0 ? 18 : 0, 3, 0, 3),
-            decoration: BoxDecoration(
-              color: item.isLot ? const Color(0xfff4f8f5) : kHangyeolCanvas,
-              borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: item.isLot ? kHangyeolChipBorder : kHangyeolDivider),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(13),
-              onTap: () => _openDetail(item),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (item.isLot && row.childCount > 0)
-                          InkWell(
-                            onTap: () => setState(() {
-                              if (_collapsedLots.contains(item.id)) {
-                                _collapsedLots.remove(item.id);
-                              } else {
-                                _collapsedLots.add(item.id);
-                              }
-                            }),
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: Icon(row.expanded ? Icons.expand_more : Icons.chevron_right, size: 18, color: kHangyeolPrimary),
-                            ),
-                          ),
-                        Expanded(
-                          child: Text(
-                            '${item.displayTitle}  ·  ${item.shortCropVariety}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kHangyeolInk),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: outcomeChipBg(item.outcome),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            item.outcome,
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: outcomeChipFg(item.outcome)),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    if (tl.points.isNotEmpty)
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final pt in tl.points)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: pt.color.withValues(alpha: pt.inherited ? 0.08 : 0.14),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '${pt.stageLabel} ${pt.span.displayLabel}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: pt.inherited ? FontWeight.w500 : FontWeight.w700,
-                                  color: pt.color,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    if (item.quantityText.isNotEmpty || item.cultivationType.isNotEmpty || item.controlVariety.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          [
-                            if (item.quantityText.isNotEmpty) item.quantityText,
-                            if (item.cultivationType.isNotEmpty) item.cultivationType,
-                            if (item.controlVariety.isNotEmpty) '대비종: ${item.controlVariety}',
-                          ].join(' · '),
-                          style: const TextStyle(fontSize: 11.5, color: kHangyeolMuted),
-                        ),
-                      ),
-                    if (item.todoMemo.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '할 일: ${item.todoMemo}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xff92400e)),
-                        ),
-                      ),
-                    if (item.memo.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(
-                          item.memo,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: kHangyeolMuted, height: 1.35),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+            item: item,
+            parent: row.parent,
+            depth: row.depth,
+            childCount: row.childCount,
+            expanded: row.expanded,
+            now: _today,
+            onToggleExpand: item.isLot && row.childCount > 0
+                ? () => setState(() {
+                      if (_collapsedLots.contains(item.id)) {
+                        _collapsedLots.remove(item.id);
+                      } else {
+                        _collapsedLots.add(item.id);
+                      }
+                    })
+                : null,
+            onTap: () => _openDetail(item),
           );
         },
       ),
     );
+  }
+
+  String _bucketLabel(CropTodoBucket b) {
+    switch (b) {
+      case CropTodoBucket.upcoming:
+        return '임박 14일';
+      case CropTodoBucket.growing:
+        return '생육·확인중';
+      case CropTodoBucket.needsDate:
+        return '일정미정·재확인';
+      case CropTodoBucket.planned:
+        return '예정';
+      case CropTodoBucket.all:
+        return '전체';
+    }
   }
 
   @override
@@ -500,21 +425,21 @@ class _CropStatusPageState extends State<CropStatusPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 상단 툴바 1줄: 연도 + 등록/새로고침
+          // 초슬림 1줄: 연도 + 건수 + 필터토글 + 등록 + 새로고침
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 3),
             child: Row(
               children: [
                 DropdownButtonHideUnderline(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                    decoration: BoxDecoration(color: kHangyeolSurface, borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                    decoration: BoxDecoration(color: kHangyeolSurface, borderRadius: BorderRadius.circular(9)),
                     child: DropdownButton<int>(
                       key: const Key('crop-year-dropdown'),
                       isDense: true,
                       value: _availableYears.contains(_selectedYear) ? _selectedYear : _availableYears.first,
                       items: _availableYears
-                          .map((y) => DropdownMenuItem(value: y, child: Text('$y년', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))))
+                          .map((y) => DropdownMenuItem(value: y, child: Text('$y년', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))))
                           .toList(),
                       onChanged: (v) {
                         if (v != null) setState(() => _selectedYear = v);
@@ -522,45 +447,79 @@ class _CropStatusPageState extends State<CropStatusPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Text(
                   '${filtered.length}건',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: kHangyeolMuted),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kHangyeolMuted),
                 ),
                 const Spacer(),
+                // 검색·필터 접기/펼치기 버튼
+                InkWell(
+                  key: const Key('crop-toggle-filters'),
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _filtersExpanded || _hasActiveFilter ? kHangyeolTint : kHangyeolSurface,
+                      borderRadius: BorderRadius.circular(9),
+                      border: _hasActiveFilter ? Border.all(color: kHangyeolPrimary, width: 1) : null,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.tune,
+                          size: 15,
+                          color: _filtersExpanded || _hasActiveFilter ? kHangyeolPrimary : kHangyeolMuted,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '검색·필터',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _filtersExpanded || _hasActiveFilter ? kHangyeolPrimary : kHangyeolInk,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
                 if (widget.canCreate)
                   FilledButton(
                     key: const Key('crop-add-new'),
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      minimumSize: const Size(0, 29),
                     ),
                     onPressed: _loading ? null : () => _openCreate(),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.add, size: 15),
-                        SizedBox(width: 3),
-                        Text('작황 등록', style: TextStyle(fontSize: 12.5)),
+                        Icon(Icons.add, size: 14),
+                        SizedBox(width: 2),
+                        Text('등록', style: TextStyle(fontSize: 12)),
                       ],
                     ),
                   ),
-                const SizedBox(width: 4),
                 IconButton(
                   tooltip: '작황현황 새로고침',
                   visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   padding: EdgeInsets.zero,
                   onPressed: _loading ? null : () => _refresh(force: true),
-                  icon: const Icon(Icons.refresh, size: 19),
+                  icon: const Icon(Icons.refresh, size: 18),
                 ),
               ],
             ),
           ),
-          // 2줄: 타임라인 | 캘린더 | 리스트 1탭 전환 바
+
+          // 2줄: 타임라인 | 캘린더 | 리스트 1탭 전환 바 (슬림)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
             child: Row(
               children: [
                 for (final entry in const [
@@ -573,13 +532,13 @@ class _CropStatusPageState extends State<CropStatusPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: InkWell(
                         key: Key('crop-view-${entry.$1.name}'),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(9),
                         onTap: () => setState(() => _viewMode = entry.$1),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.symmetric(vertical: 5),
                           decoration: BoxDecoration(
                             color: _viewMode == entry.$1 ? kHangyeolPrimary : kHangyeolSurface,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(9),
                           ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -603,11 +562,12 @@ class _CropStatusPageState extends State<CropStatusPage> {
               ],
             ),
           ),
+
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           if (_error.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12.5)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              child: Text(_error, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
             ),
           if (!_ready)
             const Padding(
@@ -615,124 +575,162 @@ class _CropStatusPageState extends State<CropStatusPage> {
               child: Text('최초 관리자가 설정에서 사진 저장소를 먼저 연결해 주세요.', style: TextStyle(color: kHangyeolMuted)),
             ),
 
-          // 관리자용 2026 초기 샘플 일괄 삭제 안내 바
+          // 관리자용 2026 초기 샘플 초슬림 안내 바
           if (widget.canManage && _seedBatchCount > 0)
             Container(
-              margin: const EdgeInsets.fromLTRB(12, 2, 12, 4),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              margin: const EdgeInsets.fromLTRB(10, 0, 10, 3),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: const Color(0xfffef3c7),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.info_outline, size: 15, color: Color(0xff92400e)),
-                  const SizedBox(width: 6),
+                  const Icon(Icons.info_outline, size: 13, color: Color(0xff92400e)),
+                  const SizedBox(width: 5),
                   Expanded(
                     child: Text(
-                      '2026 초기 샘플 $_seedBatchCount건 등록됨',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xff92400e)),
+                      '2026 초기 샘플 $_seedBatchCount건',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xff92400e)),
                     ),
                   ),
-                  TextButton(
+                  InkWell(
                     key: const Key('crop-clear-seed-batch'),
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
-                      minimumSize: const Size(0, 26),
+                    onTap: _loading ? null : _clearSeedBatch,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      child: Text('샘플 일괄 삭제', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xffb45309))),
                     ),
-                    onPressed: _loading ? null : _clearSeedBatch,
-                    child: const Text('샘플 일괄 삭제', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xffb45309))),
                   ),
                 ],
               ),
             ),
 
-          // 시기별 할 일 필터 칩 + 검색창
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+          // 필터 접힘 상태에서 활성 필터가 있으면 1줄 요약 칩 표시
+          if (!_filtersExpanded && _hasActiveFilter)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (_bucket != CropTodoBucket.all)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InputChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(_bucketLabel(_bucket), style: const TextStyle(fontSize: 11)),
+                          onDeleted: () => setState(() => _bucket = CropTodoBucket.all),
+                        ),
+                      ),
+                    if (_selectedCrop.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InputChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text('작물: $_selectedCrop', style: const TextStyle(fontSize: 11)),
+                          onDeleted: () => setState(() => _selectedCrop = ''),
+                        ),
+                      ),
+                    if (_query.trim().isNotEmpty)
+                      InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('검색: ${_query.trim()}', style: const TextStyle(fontSize: 11)),
+                        onDeleted: () {
+                          _searchCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+          // 접이식 검색·필터 패널 (기본 접힘 -> 타임라인/캘린더 화면 극대화)
+          if (_filtersExpanded) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final entry in [
+                      (CropTodoBucket.all, '전체 ${_yearItems.length}'),
+                      (CropTodoBucket.upcoming, '임박 14일 ${_bucketCount(CropTodoBucket.upcoming)}'),
+                      (CropTodoBucket.growing, '생육·확인중 ${_bucketCount(CropTodoBucket.growing)}'),
+                      (CropTodoBucket.needsDate, '일정미정·재확인 ${_bucketCount(CropTodoBucket.needsDate)}'),
+                      (CropTodoBucket.planned, '예정 ${_bucketCount(CropTodoBucket.planned)}'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: hangyeolChoicePill(
+                          key: Key('crop-bucket-${entry.$1.name}'),
+                          label: entry.$2,
+                          selected: _bucket == entry.$1,
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                          onSelected: (_) => setState(() => _bucket = entry.$1),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
               child: Row(
                 children: [
-                  for (final entry in [
-                    (CropTodoBucket.all, '전체 ${_yearItems.length}'),
-                    (CropTodoBucket.upcoming, '임박 14일 ${_bucketCount(CropTodoBucket.upcoming)}'),
-                    (CropTodoBucket.growing, '생육·확인중 ${_bucketCount(CropTodoBucket.growing)}'),
-                    (CropTodoBucket.needsDate, '일정미정·재확인 ${_bucketCount(CropTodoBucket.needsDate)}'),
-                    (CropTodoBucket.planned, '예정 ${_bucketCount(CropTodoBucket.planned)}'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: hangyeolChoicePill(
-                        key: Key('crop-bucket-${entry.$1.name}'),
-                        label: entry.$2,
-                        selected: _bucket == entry.$1,
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                        onSelected: (_) => setState(() => _bucket = entry.$1),
+                  Expanded(
+                    flex: 5,
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        key: const Key('crop-search-input'),
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _query = v),
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: '품종·농가·지역·육묘장·메모 검색',
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          suffixIcon: _query.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                )
+                              : null,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        ),
                       ),
                     ),
+                  ),
+                  if (crops.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 4,
+                      child: SizedBox(
+                        height: 36,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('crop-filter-$_selectedCrop'),
+                          initialValue: crops.contains(_selectedCrop) ? _selectedCrop : '',
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                          ),
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('전체 작물', style: TextStyle(fontSize: 12.5))),
+                            for (final c in crops) DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 12.5))),
+                          ],
+                          onChanged: (v) => setState(() => _selectedCrop = v ?? ''),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
-          ),
-
-          // 검색 + 작물 칩
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: SizedBox(
-                    height: 36,
-                    child: TextField(
-                      key: const Key('crop-search-input'),
-                      controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _query = v),
-                      style: const TextStyle(fontSize: 13),
-                      decoration: InputDecoration(
-                        hintText: '품종·농가·지역·육묘장·메모 검색',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        suffixIcon: _query.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.close, size: 16),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() => _query = '');
-                                },
-                              )
-                            : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                      ),
-                    ),
-                  ),
-                ),
-                if (crops.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: SizedBox(
-                      height: 36,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('crop-filter-$_selectedCrop'),
-                        initialValue: crops.contains(_selectedCrop) ? _selectedCrop : '',
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                        ),
-                        items: [
-                          const DropdownMenuItem(value: '', child: Text('전체 작물', style: TextStyle(fontSize: 12.5))),
-                          for (final c in crops) DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 12.5))),
-                        ],
-                        onChanged: (v) => setState(() => _selectedCrop = v ?? ''),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+          ],
 
           const Divider(height: 1, color: kHangyeolDivider),
 

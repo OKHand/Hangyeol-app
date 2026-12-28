@@ -148,15 +148,15 @@ class _CropHubPageState extends State<CropHubPage> {
     final manage = widget.canManage || widget.owner;
     return Column(
       children: [
-        // 상단 2단 세그먼트 전환 바 (작황현황 | 작황 사진)
+        // 상단 슬림 2단 세그먼트 전환 바 (작황현황 | 작황 사진)
         Container(
           color: kHangyeolCanvas,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
           child: Container(
-            padding: const EdgeInsets.all(3),
+            padding: const EdgeInsets.all(2.5),
             decoration: BoxDecoration(
               color: kHangyeolSurface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(11),
             ),
             child: Row(
               children: [
@@ -236,30 +236,30 @@ class _CropHubPageState extends State<CropHubPage> {
     return Expanded(
       child: InkWell(
         key: key,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(8.5),
         onTap: () => setState(() {
           _subTab = index;
           if (index == 1) _photosVisited = true;
         }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 7),
+          padding: const EdgeInsets.symmetric(vertical: 5),
           decoration: BoxDecoration(
             color: selected ? kHangyeolCanvas : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(8.5),
             boxShadow: selected
-                ? const [BoxShadow(color: Color(0x14000000), blurRadius: 4, offset: Offset(0, 1))]
+                ? const [BoxShadow(color: Color(0x14000000), blurRadius: 3, offset: Offset(0, 1))]
                 : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 17, color: selected ? kHangyeolPrimary : kHangyeolMuted),
-              const SizedBox(width: 6),
+              Icon(icon, size: 15, color: selected ? kHangyeolPrimary : kHangyeolMuted),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                   color: selected ? kHangyeolPrimary : kHangyeolMuted,
                 ),
